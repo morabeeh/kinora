@@ -4,6 +4,7 @@ Full spec: `PROJECT_BRIEF.md` (read it when starting a session). This file is th
 
 ## Current phase
 **Phase 2 (core image viewer) implemented on Windows (2026-10-15)** on branch `phase2/image-viewer`, awaiting the owner's review, push and merge. Open owner decisions (see `docs/perf.md` Phase 2): Windows default renderer (Skia misses the start-up/memory budgets, software meets them) and the 30 MB binary budget (now 34.1 MB). Linux defaults still pending (`docs/setup-linux.md` §5; Linux renderer = FemtoVG, provisional). Never start the next phase without the owner's explicit "go".
+**Roadmap, pending work and hand-over for any session (local, cloud, Claude Duet): `docs/ROADMAP.md`.**
 Earlier: Phase 1 spike (branch `spike/phase1`, never merged): ADRs 0002/0004/0005; Windows video = mpv child window (backend B); AVIF = rav1d (needs NASM).
 
 ## Owner & decisions (2026-10-14)
