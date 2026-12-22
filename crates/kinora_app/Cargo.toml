@@ -22,6 +22,7 @@ kinora_cache = { workspace = true }
 kinora_core = { workspace = true }
 kinora_decode = { workspace = true, default-features = false }
 kinora_platform = { workspace = true }
+kinora_video = { workspace = true }
 rfd = { workspace = true }
 slint = { workspace = true }
 tracing = { workspace = true }

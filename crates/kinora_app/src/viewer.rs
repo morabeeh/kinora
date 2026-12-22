@@ -25,6 +25,7 @@ use slint::ComponentHandle as _;
 
 use crate::frame;
 use crate::ui::{AppWindow, CanvasState, Theme};
+use crate::video::{self, Video};
 
 /// What a background job produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -122,6 +123,8 @@ pub struct Viewer {
     bench: Option<Instant>,
     /// When the last navigation started (for the `kinora_bench` timing log).
     nav_started: Option<(Instant, bool)>,
+    /// Video playback (Phase 3).
+    video: Video,
 }
 
 impl std::fmt::Debug for Viewer {
@@ -156,6 +159,8 @@ pub struct StartOptions {
     pub force_lite: bool,
     /// The software renderer is in use.
     pub software_renderer: bool,
+    /// The UI renders with OpenGL (backend A possible if the GPU is real).
+    pub opengl_renderer: bool,
 }
 
 /// Creates the viewer and installs it for [`with_viewer`].
@@ -187,7 +192,17 @@ pub fn install(
         },
     )?;
     window.global::<Theme>().set_lite(lite);
+    let video = Video::new(
+        window.as_weak(),
+        settings.video.clone(),
+        video::UiFacts {
+            hardware_gl: options.opengl_renderer && !lite,
+            lite,
+            cores: hardware.cores(),
+        },
+    );
     let viewer = Viewer {
+        video,
         window: window.as_weak(),
         folder: FolderModel::default(),
         pool,
@@ -222,18 +237,47 @@ pub fn install(
 #[must_use]
 pub fn settings_snapshot() -> Option<Settings> {
     VIEWER.with(|v| {
-        v.borrow()
-            .as_ref()
-            .and_then(|v| v.try_borrow().ok().map(|v| v.settings.clone()))
+        v.borrow().as_ref().and_then(|v| {
+            v.try_borrow().ok().map(|v| {
+                let mut settings = v.settings.clone();
+                settings.video = v.video.settings.clone();
+                settings
+            })
+        })
     })
 }
 
 /// Drops the viewer (joins worker threads) before the window goes away.
 pub fn uninstall() {
-    VIEWER.with(|v| v.borrow_mut().take());
+    VIEWER.with(|v| {
+        if let Some(viewer) = v.borrow_mut().take()
+            && let Ok(mut viewer) = viewer.try_borrow_mut()
+        {
+            // mpv and its outputs go first, while the window still exists.
+            viewer.video.shutdown();
+        }
+    });
 }
 
 impl Viewer {
+    /// The video controller.
+    pub fn video_mut(&mut self) -> &mut Video {
+        &mut self.video
+    }
+
+    /// The current video can't be played: show the error card instead.
+    pub fn show_video_error(&mut self, message: &str) {
+        let Shown::Video { path } = self.shown.clone() else {
+            return;
+        };
+        self.video.leave();
+        self.shown = Shown::Error {
+            path,
+            error: DecodeError::Corrupt(message.to_owned()),
+        };
+        self.push_state();
+    }
+
     fn ui(&self) -> Option<AppWindow> {
         self.window.upgrade()
     }
@@ -403,11 +447,17 @@ impl Viewer {
             self.push_state();
             return;
         };
-        self.shown = if item.kind == MediaKind::Video {
-            Shown::Video {
+        if item.kind == MediaKind::Video {
+            self.shown = Shown::Video {
                 path: item.path.clone(),
-            }
-        } else if let Some(decoded) = self.cache.get(&item.path).cloned() {
+            };
+            self.push_state();
+            self.video.enter(&item.path);
+            self.preload();
+            return;
+        }
+        self.video.leave();
+        self.shown = if let Some(decoded) = self.cache.get(&item.path).cloned() {
             Shown::Image {
                 path: item.path.clone(),
                 decoded,
@@ -694,6 +744,7 @@ impl Viewer {
     /// The window was resized.
     pub fn resized(&mut self) {
         self.push_state();
+        self.video.layout();
     }
 
     // ----------------------------------------------------------------- animation
@@ -807,6 +858,7 @@ impl Viewer {
             if let Some(ui) = self.ui() {
                 ui.global::<Theme>().set_lite(true);
             }
+            self.video.software_gl_detected();
             tracing::info!("software OpenGL detected: Lite mode on");
         }
     }
@@ -867,10 +919,6 @@ impl Viewer {
             }
             Shown::Video { .. } => {
                 ui.set_state(CanvasState::Video);
-                ui.set_error_title("Video".into());
-                ui.set_error_message(
-                    "Video playback arrives in the next development phase (Phase 3).".into(),
-                );
                 ui.set_zoom_label("".into());
             }
             Shown::Error { error, .. } => {

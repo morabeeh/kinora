@@ -1,0 +1,207 @@
+import { Theme } from "theme.slint";
+import { BarButton } from "widgets.slint";
+
+// One entry of a track or speed menu. `command` is sent back to Rust as-is.
+export struct MenuItem {
+    label: string,
+    command: string,
+    selected: bool,
+}
+
+// One choice in the inline menu row (tracks, speed). Inline rather than a pop-up: with
+// backend B the native video window would cover a pop-up drawn over it.
+component Chip inherits Rectangle {
+    in property <MenuItem> item;
+    callback chosen(string);
+    height: 28px;
+    min-width: label.preferred-width + 2 * Theme.space-3;
+    border-radius: Theme.radius-small;
+    border-width: 1px;
+    border-color: root.item.selected ? Theme.accent : Theme.bar-border;
+    background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.item.label;
+    accessible-checked: root.item.selected;
+    accessible-action-default => { root.chosen(root.item.command); }
+    label := Text {
+        text: root.item.label;
+        color: root.item.selected ? Theme.accent : Theme.text;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.chosen(root.item.command); } }
+}
+
+// Seek bar: click-to-seek, drag-scrub, buffered range and a hover time tooltip.
+component SeekBar inherits Rectangle {
+    in property <float> progress;   // 0..1
+    in property <float> buffered;   // 0..1
+    in property <string> hover-label;
+    callback seek(float);           // fraction 0..1
+    callback hover(float);          // fraction under the pointer (for hover-label)
+    height: 20px;
+    accessible-role: slider;
+    accessible-label: @tr("Seek");
+    accessible-value: round(root.progress * 100) + " %";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-action-increment => { root.seek(min(1.0, root.progress + 0.05)); }
+    accessible-action-decrement => { root.seek(max(0.0, root.progress - 0.05)); }
+
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: touch.has-hover || touch.pressed ? 6px : 4px;
+        border-radius: Theme.lite ? 0px : 3px;
+        background: #ffffff30;
+        Rectangle { x: 0; width: parent.width * root.buffered; background: #ffffff50; border-radius: parent.border-radius; }
+        Rectangle { x: 0; width: parent.width * root.progress; background: Theme.accent; border-radius: parent.border-radius; }
+    }
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: Theme.lite ? 0px : 6px;
+        x: parent.width * root.progress - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.text;
+        visible: touch.has-hover || touch.pressed;
+    }
+    if touch.has-hover && root.hover-label != "": Rectangle {
+        y: -30px;
+        x: clamp(touch.mouse-x - self.width / 2, 0, root.width - self.width);
+        width: tip.preferred-width + 2 * Theme.space-2;
+        height: 24px;
+        background: Theme.toast-background;
+        border-radius: Theme.radius-small;
+        tip := Text { text: root.hover-label; color: Theme.text; vertical-alignment: center; horizontal-alignment: center; }
+    }
+    touch := TouchArea {
+        moved => {
+            root.hover(clamp(self.mouse-x / root.width, 0, 1));
+            if (self.pressed) { root.seek(clamp(self.mouse-x / root.width, 0, 1)); }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.seek(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+    }
+}
+
+// Volume: a small horizontal slider plus the mute button next to it.
+component VolumeSlider inherits Rectangle {
+    in property <float> value; // 0..1
+    callback changed-to(float);
+    width: 80px;
+    height: 20px;
+    accessible-role: slider;
+    accessible-label: @tr("Volume");
+    accessible-value: round(root.value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-action-increment => { root.changed-to(min(1.0, root.value + 0.05)); }
+    accessible-action-decrement => { root.changed-to(max(0.0, root.value - 0.05)); }
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        background: #ffffff30;
+        border-radius: Theme.lite ? 0px : 2px;
+        Rectangle { x: 0; width: parent.width * root.value; background: Theme.text; border-radius: parent.border-radius; }
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { root.changed-to(clamp(self.mouse-x / root.width, 0, 1)); }
+        }
+        moved => { if (self.pressed) { root.changed-to(clamp(self.mouse-x / root.width, 0, 1)); } }
+    }
+}
+
+// The video transport bar (brief §5.5). Overlaid at the bottom for backends A/C,
+// solid below the video for backend B.
+export component TransportBar inherits Rectangle {
+    in property <bool> playing;
+    in property <float> progress;
+    in property <float> buffered;
+    in property <string> elapsed;
+    in property <string> total;
+    in property <string> hover-label;
+    in property <float> volume;      // 0..1
+    in property <bool> muted;
+    in property <string> speed-label;
+    in property <bool> looping;
+    in property <bool> can-navigate;
+    in property <int> skip-seconds: 10;
+    in property <[MenuItem]> audio-items;
+    in property <[MenuItem]> subtitle-items;
+    in property <[MenuItem]> speed-items;
+    callback command(string);
+    callback seek(float);
+    callback hover(float);
+    callback set-volume(float);
+    // Which inline menu is open: "", "speed", "audio" or "subtitles".
+    in-out property <string> open-menu;
+    out property <length> wanted-height: root.open-menu == "" ? 84px : 124px;
+
+    height: root.wanted-height;
+    background: Theme.bar-background;
+    accessible-role: groupbox;
+    accessible-label: @tr("Video controls");
+
+    VerticalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        padding-top: Theme.space-1;
+        spacing: 0;
+        if root.open-menu != "": HorizontalLayout {
+            height: 40px;
+            spacing: Theme.space-2;
+            alignment: end;
+            Text {
+                text: root.open-menu == "speed" ? @tr("Speed:") : root.open-menu == "audio" ? @tr("Audio track:") : @tr("Subtitles:");
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            for item in (root.open-menu == "speed" ? root.speed-items : root.open-menu == "audio" ? root.audio-items : root.subtitle-items): Chip {
+                y: 6px;
+                item: item;
+                chosen(c) => { root.open-menu = ""; root.command(c); }
+            }
+            BarButton { text: "✕"; tooltip: @tr("Close menu"); clicked => { root.open-menu = ""; } }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            Text { text: root.elapsed; color: Theme.text; vertical-alignment: center; min-width: 44px; accessible-label: @tr("Elapsed"); }
+            SeekBar {
+                horizontal-stretch: 1;
+                progress: root.progress;
+                buffered: root.buffered;
+                hover-label: root.hover-label;
+                seek(f) => { root.seek(f); }
+                hover(f) => { root.hover(f); }
+            }
+            Text { text: root.total; color: Theme.text-dim; vertical-alignment: center; min-width: 44px; horizontal-alignment: right; accessible-label: @tr("Duration"); }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-1;
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: Theme.space-1;
+                BarButton { text: "⏮"; tooltip: @tr("Previous item"); enabled: root.can-navigate; clicked => { root.command("previous"); } }
+                BarButton { text: "↺ " + root.skip-seconds; tooltip: @tr("Back {} seconds (J)", root.skip-seconds); clicked => { root.command("skip-back"); } }
+                BarButton { text: root.playing ? "⏸" : "▶"; tooltip: root.playing ? @tr("Pause (Space)") : @tr("Play (Space)"); min-width: 48px; clicked => { root.command("play-pause"); } }
+                BarButton { text: root.skip-seconds + " ↻"; tooltip: @tr("Forward {} seconds (L)", root.skip-seconds); clicked => { root.command("skip-forward"); } }
+                BarButton { text: "⏭"; tooltip: @tr("Next item"); enabled: root.can-navigate; clicked => { root.command("next"); } }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-1;
+                BarButton { text: root.muted || root.volume == 0 ? "🔇" : "🔊"; tooltip: root.muted ? @tr("Unmute (M)") : @tr("Mute (M)"); clicked => { root.command("mute"); } }
+                VolumeSlider { y: 6px; value: root.muted ? 0 : root.volume; changed-to(v) => { root.set-volume(v); } }
+                BarButton { text: root.speed-label; tooltip: @tr("Playback speed"); min-width: 52px; clicked => { root.open-menu = root.open-menu == "speed" ? "" : "speed"; } }
+                BarButton { text: root.looping ? "🔁 " + @tr("Loop on") : "🔁"; tooltip: @tr("Loop this video"); clicked => { root.command("loop"); } }
+                BarButton { text: @tr("Audio"); tooltip: @tr("Audio track"); enabled: root.audio-items.length > 1; clicked => { root.open-menu = root.open-menu == "audio" ? "" : "audio"; } }
+                BarButton { text: @tr("Subtitles"); tooltip: @tr("Subtitle track"); enabled: root.subtitle-items.length > 1; clicked => { root.open-menu = root.open-menu == "subtitles" ? "" : "subtitles"; } }
+                BarButton { text: "📷"; tooltip: @tr("Save current frame as image"); clicked => { root.command("screenshot"); } }
+                BarButton { text: "⛶"; tooltip: @tr("Full screen (F11)"); clicked => { root.command("fullscreen"); } }
+            }
+        }
+    }
+}

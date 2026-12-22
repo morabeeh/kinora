@@ -3077,6 +3077,7 @@ dependencies = [
  "kinora_core",
  "kinora_decode",
  "kinora_platform",
+ "kinora_video",
  "rfd",
  "slint",
  "slint-build",

@@ -11,6 +11,7 @@ mod frame;
 mod logging;
 mod renderer;
 mod settings_store;
+mod video;
 mod viewer;
 
 use std::path::PathBuf;
@@ -96,6 +97,7 @@ fn main() -> anyhow::Result<()> {
         bench_startup: args.bench_startup.then_some(started),
         force_lite: args.lite,
         software_renderer: selected.software,
+        opengl_renderer: !selected.software && renderer::HARDWARE == "femtovg",
     };
     viewer::install(&window, settings, hardware, options)?;
     wire_callbacks(&window);
@@ -162,12 +164,15 @@ fn install_file_drop(window: &ui::AppWindow) {
 
 /// Reads the real GPU name once the renderer is set up (OpenGL only), so a software
 /// rasteriser (Mesa llvmpipe) switches on Lite mode now and the CPU renderer next time.
+///
+/// The same notifier also drives video backend A (mpv rendering into a GL texture).
 fn probe_gpu(window: &ui::AppWindow, selected: renderer::Selected) {
     if selected.software {
         return;
     }
     let result = window.window().set_rendering_notifier(|state, api| {
         if !matches!(state, slint::RenderingState::RenderingSetup) {
+            video::on_rendering(&state, api);
             return;
         }
         let status = match api {
@@ -198,6 +203,9 @@ fn is_key(text: &str, key: Key) -> bool {
 
 /// Keyboard map (brief §5.3–5.4; the full table goes into `UI_SPEC.md` in Phase 4).
 fn handle_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool, shift: bool) -> bool {
+    if video::is_active() && handle_video_key(text, ctrl, shift) {
+        return true;
+    }
     let nav = |nav: Nav| with_viewer(move |v| v.navigate(nav));
     match text {
         _ if is_key(text, Key::LeftArrow) && ctrl => with_viewer(|v| v.pan_step(-1.0, 0.0)),
@@ -228,6 +236,34 @@ fn handle_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool, shift
         "." => with_viewer(|v| {
             let _ = v.frame_step(true);
         }),
+        _ => return false,
+    }
+    true
+}
+
+/// Keys while a video is shown (brief §5.5). Left/Right still mean previous/next item
+/// unless "Arrow keys seek inside videos" is on.
+fn handle_video_key(text: &str, ctrl: bool, shift: bool) -> bool {
+    let command = |c: &'static str| {
+        with_viewer(move |v| {
+            let _ = v.video_mut().command(c);
+        });
+    };
+    let arrows_seek = viewer::settings_snapshot().is_some_and(|s| s.video.arrow_keys_seek);
+    let left = is_key(text, Key::LeftArrow);
+    let right = is_key(text, Key::RightArrow);
+    match text {
+        _ if ctrl => return false,
+        _ if (left && (shift || arrows_seek)) || matches!(text, "j" | "J") => command("skip-back"),
+        _ if (right && (shift || arrows_seek)) || matches!(text, "l" | "L") => {
+            command("skip-forward");
+        }
+        _ if is_key(text, Key::UpArrow) => command("volume-up"),
+        _ if is_key(text, Key::DownArrow) => command("volume-down"),
+        " " | "k" | "K" => command("play-pause"),
+        "m" | "M" => command("mute"),
+        "," => command("frame-back-step"),
+        "." => command("frame-step"),
         _ => return false,
     }
     true
@@ -296,7 +332,12 @@ fn wire_callbacks(window: &ui::AppWindow) {
         let at = (f64::from(x), f64::from(y));
         with_viewer(move |v| v.drag_move(at));
     });
-    window.on_double_click(|x, y| {
+    let weak = window.as_weak();
+    window.on_double_click(move |x, y| {
+        if video::is_active() {
+            toggle_fullscreen(&weak);
+            return;
+        }
         let at = (f64::from(x), f64::from(y));
         with_viewer(move |v| v.toggle_fit(Some(at)));
     });
@@ -317,4 +358,27 @@ fn wire_callbacks(window: &ui::AppWindow) {
         other => tracing::warn!(command = other, "unknown command"),
     });
     window.on_resized(|| with_viewer(viewer::Viewer::resized));
+    let weak = window.as_weak();
+    window.on_video_command(move |command| match command.as_str() {
+        "previous" => with_viewer(|v| v.navigate(Nav::Previous)),
+        "next" => with_viewer(|v| v.navigate(Nav::Next)),
+        "fullscreen" => toggle_fullscreen(&weak),
+        other => {
+            let other = other.to_owned();
+            with_viewer(move |v| {
+                if !v.video_mut().command(&other) {
+                    tracing::warn!(command = other, "unknown video command");
+                }
+            });
+        }
+    });
+    window.on_video_seek(|f| with_viewer(move |v| v.video_mut().seek_to(f)));
+    window.on_video_hover(|f| with_viewer(move |v| v.video_mut().hover(f)));
+    window.on_video_set_volume(|f| {
+        with_viewer(move |v| {
+            if let Err(err) = v.video_mut().set_volume(f64::from(f) * 100.0) {
+                tracing::debug!(%err, "volume");
+            }
+        });
+    });
 }

@@ -1,7 +1,8 @@
 import { Theme } from "theme.slint";
 import { BarButton, EdgeArrow } from "widgets.slint";
+import { TransportBar, MenuItem } from "transport.slint";
 
-export { Theme }
+export { Theme, MenuItem }
 
 // What the canvas currently shows.
 export enum CanvasState { empty, loading, image, error, video }
@@ -25,6 +26,34 @@ export component AppWindow inherits Window {
     in property <string> toast;
     in property <bool> can-navigate;
     in property <bool> busy;
+    // --- video (Phase 3) ---
+    in property <image> video-frame;       // backend A texture or backend C frame
+    in property <int> video-x;             // physical px, fitted like a photo
+    in property <int> video-y;
+    in property <int> video-width;
+    in property <int> video-height;
+    in property <bool> video-ready;        // first frame arrived (until then the previous photo stays)
+    in property <bool> video-overlay: true; // false for backend B: controls below the video
+    in property <bool> video-playing;
+    in property <float> video-progress;
+    in property <float> video-buffered;
+    in property <string> video-elapsed;
+    in property <string> video-total;
+    in property <string> video-hover-label;
+    in property <float> video-volume: 1.0;
+    in property <bool> video-muted;
+    in property <string> video-speed: "1×";
+    in property <bool> video-looping;
+    in property <int> video-skip-seconds: 10;
+    in property <[MenuItem]> video-audio-items;
+    in property <[MenuItem]> video-subtitle-items;
+    in property <[MenuItem]> video-speed-items;
+    in property <bool> stutter-hint;
+    // Layout facts Rust needs to place the native video window (backend B).
+    out property <length> top-bar-height: Theme.bar-height;
+    out property <length> transport-height: transport.wanted-height;
+    changed transport-height => { root.resized(); }
+    in-out property <string> video-menu <=> transport.open-menu;
 
     // --- events to Rust ---
     callback key(string, bool, bool, bool) -> bool; // text, ctrl, shift, alt → handled
@@ -36,6 +65,10 @@ export component AppWindow inherits Window {
     callback pointer-button(int);                    // 4 back, 5 forward
     callback command(string);                        // toolbar actions
     callback resized();
+    callback video-command(string);
+    callback video-seek(float);
+    callback video-hover(float);
+    callback video-set-volume(float);
 
     changed width => { root.resized(); }
     changed height => { root.resized(); }
@@ -89,7 +122,22 @@ export component AppWindow inherits Window {
                 source: root.frame;
                 image-fit: fill;
                 image-rendering: pixelated;
-                visible: root.state == CanvasState.image || root.state == CanvasState.loading;
+                // In video state the previous photo stays until the first video frame
+                // arrives (no black flash between items).
+                visible: root.state == CanvasState.image || root.state == CanvasState.loading
+                    || (root.state == CanvasState.video && !root.video-ready);
+                accessible-role: image;
+                accessible-label: root.file-name;
+            }
+            Image {
+                x: root.video-x * 1phx;
+                y: root.video-y * 1phx;
+                width: root.video-width * 1phx;
+                height: root.video-height * 1phx;
+                source: root.video-frame;
+                image-fit: fill;
+                image-rendering: smooth;
+                visible: root.state == CanvasState.video && root.video-ready && root.video-overlay;
                 accessible-role: image;
                 accessible-label: root.file-name;
             }
@@ -122,7 +170,7 @@ export component AppWindow inherits Window {
     }
 
     // Error / unsupported card: the app never crashes on a bad file.
-    if root.state == CanvasState.error || root.state == CanvasState.video: Rectangle {
+    if root.state == CanvasState.error: Rectangle {
         width: min(480px, root.width - 2 * Theme.space-8);
         height: card-layout.preferred-height;
         x: (root.width - self.width) / 2;
@@ -173,6 +221,33 @@ export component AppWindow inherits Window {
         clicked => { root.navigate(1); }
     }
 
+    // Video transport bar.
+    transport := TransportBar {
+        visible: root.state == CanvasState.video;
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        height: root.transport-height;
+        playing: root.video-playing;
+        progress: root.video-progress;
+        buffered: root.video-buffered;
+        elapsed: root.video-elapsed;
+        total: root.video-total;
+        hover-label: root.video-hover-label;
+        volume: root.video-volume;
+        muted: root.video-muted;
+        speed-label: root.video-speed;
+        looping: root.video-looping;
+        can-navigate: root.can-navigate;
+        skip-seconds: root.video-skip-seconds;
+        audio-items: root.video-audio-items;
+        subtitle-items: root.video-subtitle-items;
+        speed-items: root.video-speed-items;
+        command(c) => { root.video-command(c); }
+        seek(f) => { root.video-seek(f); }
+        hover(f) => { root.video-hover(f); }
+        set-volume(v) => { root.video-set-volume(v); }
+    }
     // Top bar.
     Rectangle {
         y: 0;
@@ -218,11 +293,33 @@ export component AppWindow inherits Window {
     }
 
     // Toast ("End of folder", "Copied"…).
+    // Non-blocking hint for files beyond this PC (brief §7.6).
+    if root.state == CanvasState.video && root.stutter-hint: Rectangle {
+        x: (root.width - self.width) / 2;
+        // Backend B: the native video window covers the middle, so use the top bar.
+        y: root.video-overlay ? root.height - root.transport-height - self.height - Theme.space-4 : (Theme.bar-height - self.height) / 2;
+        width: hint-layout.preferred-width;
+        height: 40px;
+        background: Theme.toast-background;
+        border-radius: Theme.radius;
+        accessible-role: groupbox;
+        accessible-label: @tr("This video may stutter on this PC");
+        hint-layout := HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-2;
+            spacing: Theme.space-2;
+            Text { text: @tr("This video may stutter on this PC."); color: Theme.text; vertical-alignment: center; }
+            BarButton { y: 4px; text: @tr("Open with VLC"); clicked => { root.video-command("open-vlc"); } }
+            BarButton { y: 4px; text: "✕"; tooltip: @tr("Dismiss"); clicked => { root.video-command("dismiss-hint"); } }
+        }
+    }
     if root.toast != "": Rectangle {
         width: toast-text.preferred-width + 2 * Theme.space-4;
         height: 36px;
         x: (root.width - self.width) / 2;
-        y: root.height - self.height - Theme.space-8;
+        y: root.state != CanvasState.video ? root.height - self.height - Theme.space-8
+            : root.video-overlay ? root.height - self.height - root.transport-height - Theme.space-2
+            : (Theme.bar-height - self.height) / 2;
         background: Theme.toast-background;
         border-radius: Theme.radius;
         toast-text := Text {
