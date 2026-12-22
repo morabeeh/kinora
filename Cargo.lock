@@ -3140,6 +3140,15 @@ dependencies = [
 [[package]]
 name = "kinora_video"
 version = "0.1.0"
+dependencies = [
+ "glow",
+ "kinora_core",
+ "slint",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows-sys 0.61.2",
+ "x11rb",
+]
 
 [[package]]
 name = "kurbo"

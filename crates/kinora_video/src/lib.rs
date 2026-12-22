@@ -1,9 +1,24 @@
-//! Video playback for Kinora — the **only** crate where libmpv FFI lives.
+//! Video playback for Kinora — the **only** crate where libmpv FFI lives (ADR 0002).
 //!
-//! Will contain: a safe wrapper over libmpv (created lazily, reused across files),
-//! typed player events, and three output backends behind one trait:
-//! (A) OpenGL render API into a texture, (B) native child-window (`wid`) embedding,
-//! (C) software render API into a CPU buffer.
+//! - [`Player`]: one libmpv instance, created lazily by the app and reused across files,
+//!   with typed [`Event`]s from its own thread.
+//! - Output backends: (A) OpenGL render API into a texture the UI shows, (B) a native
+//!   child window (`wid`), (C) the software render API into a CPU buffer.
 //!
-//! `unsafe` will be allowed here (and in `kinora_platform`) once real FFI arrives;
-//! every `unsafe` block must carry a `// SAFETY:` comment.
+//! `unsafe` is allowed per module (with a reason) only where C code is called; every
+//! `unsafe` block carries a `// SAFETY:` comment. No raw pointer leaves this crate.
+
+mod error;
+mod ffi;
+mod gl;
+mod player;
+mod render;
+mod window;
+
+pub use error::VideoError;
+pub use gl::{GlOutput, GlUpdate};
+pub use player::{
+    EndReason, Event, Player, PlayerOptions, Property, Track, TrackKind, VideoOutput,
+};
+pub use render::{SOFTWARE_MAX, SoftwareOutput, VideoFrame, fit_within};
+pub use window::{Area, ChildWindow, ParentWindow};

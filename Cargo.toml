@@ -37,6 +37,12 @@ slint-build = "~1.18.1"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 tracing-appender = "0.2.6"
 
+# Video output backends (all already in the tree through Slint/winit; ADR 0002)
+glow = "0.18.0"
+raw-window-handle = "0.6.2"
+x11rb = { version = "0.13.2", default-features = false }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
 # Image decoding (ADR 0005)
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "dds", "hdr", "exr", "rayon"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
