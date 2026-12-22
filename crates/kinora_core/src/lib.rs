@@ -12,3 +12,4 @@ pub mod media;
 pub mod natural_sort;
 pub mod preload;
 pub mod settings;
+pub mod video;

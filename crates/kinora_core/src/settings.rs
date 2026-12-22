@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder::SortOrder;
 use crate::hardware::GpuStatus;
+use crate::video::BackendChoice;
 
 /// What the mouse wheel does without Ctrl.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -54,6 +55,44 @@ pub struct WindowPlacement {
     pub maximized: bool,
 }
 
+/// Video playback settings (brief §5.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a settings record is naturally a bag of on/off switches"
+)]
+pub struct VideoSettings {
+    /// Start playing when navigating to a video.
+    pub autoplay: bool,
+    /// Volume 0–100, remembered across files.
+    pub volume: f64,
+    /// Muted, remembered across files.
+    pub muted: bool,
+    /// Hardware video decoding (`hwdec=auto-safe`).
+    pub hardware_decoding: bool,
+    /// Left/Right seek inside videos instead of going to the previous/next item.
+    pub arrow_keys_seek: bool,
+    /// Skip back/forward step in seconds.
+    pub skip_seconds: u32,
+    /// Output backend preference.
+    pub backend: BackendChoice,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            autoplay: true,
+            volume: 100.0,
+            muted: false,
+            hardware_decoding: true,
+            arrow_keys_seek: false,
+            skip_seconds: 10,
+            backend: BackendChoice::Auto,
+        }
+    }
+}
+
 /// Every user setting. `#[serde(default)]` = missing keys take the default value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -90,6 +129,8 @@ pub struct Settings {
     pub last_gpu: GpuStatus,
     /// Version stamp of `last_gpu`; re-probe when the app version changes.
     pub last_gpu_version: String,
+    /// Video playback.
+    pub video: VideoSettings,
 }
 
 impl Default for Settings {
@@ -109,6 +150,7 @@ impl Default for Settings {
             recent: Vec::new(),
             last_gpu: GpuStatus::Unknown,
             last_gpu_version: String::new(),
+            video: VideoSettings::default(),
         }
     }
 }
