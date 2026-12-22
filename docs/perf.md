@@ -166,3 +166,34 @@ At **150% Windows scaling** (144 DPI), a 1-px checkerboard shown at "100%" (1 im
 
 Owner's eye test with the **software renderer on 2 cores**: zoom (anchored at the cursor) and pan felt **smooth at all zoom levels**.
 Finding: zoomed-out views of huge images are the expensive case (≈ 20–35 ms here, so ≈ 3× that on a Lite CPU). Phase 2 should keep a **pre-scaled pyramid** (½, ¼, … of the decoded image) and resample from the nearest level, plus cache the last fit frame.
+
+## Phase 2 — core image viewer (2026-12-22, Linux cloud container, release build)
+**Machine:** Ubuntu 24.04.5 container (the base of Mint 22), 4 vCPU, 15.7 GB RAM, no GPU (Mesa **llvmpipe** is the only OpenGL), Xvfb 1366×768, files on local disk (page-cached: "warm" numbers only).
+This is **neither reference machine**: it stands in for *Typical* (4 cores) and, with `taskset`, for *Lite* (2 or 1 cores, CPU renderer). Nothing here replaces the owner's Mint PC run (§ Still pending).
+Test set: `f500` = 510 files (400 × 12 MP JPEG 4000×3000, 60 × 1080p PNG, 40 × WebP, 10 × HEIC); `f10k` = 10,000 (empty) `.jpg` files.
+Tools: `--bench-startup` (logs `BENCH first pixel` and quits), `RUST_LOG=info,kinora_bench=debug` (logs every navigation → pixel time, and whether the target was already preloaded), peak RSS = `VmHWM`, keys sent with `xdotool` (XTEST).
+
+| Metric (§10) | Typical budget | Measured, 4 cores | Lite budget | Measured, simulated Lite | |
+|---|---|---|---|---|---|
+| Launch → first pixel, 12 MP JPEG (warm) | ≤ 250 ms | **63–118 ms** (software renderer); 166–237 ms (femtovg on llvmpipe; 743 ms first, shader cache cold) | ≤ 600 ms | **93–141 ms** (2 cores), **119–153 ms** (1 core) | ✅ |
+| Window shown | — | 17–44 ms | — | 16–34 ms | |
+| Next/previous to a preloaded image | ≤ 16 ms | mean **9–12 ms**, p95 13–16 ms, max 18.7 ms | ≤ 50 ms | mean 15 ms, p95 31.5 ms (2 cores) | ✅ (rare single frames just over 16 ms) |
+| Next/previous to a non-preloaded 12 MP JPEG | ≤ 120 ms | mean **27 ms**, max 42 ms (scaled DCT decode) | ≤ 350 ms | mean 56 ms, max 74 ms (2 cores) | ✅ |
+| Folder of 10,000 files: list ready | ≤ 150 ms | **47 ms** (current file shown before the scan finishes) | ≤ 500 ms (HDD) | not measured on an HDD | ✅ (SSD/page cache only) |
+| RSS, one 12 MP image open | ≤ 200 MB | **130–171 MB** (software); 213–283 MB (femtovg on llvmpipe) | ≤ 150 MB | **123–150 MB** (2 cores) | ✅ software · ⚠️ llvmpipe GL |
+| RSS after flicking through 40–80 images | — | 450–535 MB | cache budget | image cache fills to its budget (256 MB here), then evicts | by design |
+| Folder of 500 photos, burst of key presses (20 ms apart) | no visible delay | 80 presses: only painted images are timed (intermediate ones are skipped), no stalls | | 2 cores: same | ✅ |
+| Release binary (Linux: femtovg + software, no Skia) | ≤ 30 MB | **28.3 MB** with fat LTO (30.3 MB with thin LTO) | same | | ✅ Linux · ⚠️ Windows (+Skia ≈ 38 MB) |
+
+**Binary size.** The Linux release binary is **30.29 MB** (stripped, thin LTO): it is **at** the 30 MB budget *without* Skia. Windows/macOS add Skia (≈ +10 MB, Phase 1), so they would be ≈ 40 MB.
+Where it goes (`cargo bloat`, code only, 19.4 MiB): std 2.1 MiB · zbus + zvariant + accesskit (screen-reader bridge) 1.8 MiB · Slint's text stack (harfrust, read-fonts, skrifa, zeno, parley) 2.4 MiB · rav1d (AVIF) 0.75 MiB · jxl-oxide 0.9 MiB · usvg/resvg/tiny-skia (SVG) 1.0 MiB · winit + wayland 0.9 MiB · image + webp + zune-jpeg 0.9 MiB. Read-only data adds 6 MB (codec tables, Unicode tables, Brotli dictionary).
+Experiments (same code): **fat LTO → 28.25 MB** (−2.0 MB; release build 9 min instead of 7 min). Fat LTO plus `opt-level="s"` for all non-hot crates (decoders, scaler and renderers kept at 3) → 29.63 MB: **worse** than fat LTO alone, so not used. **Adopted: fat LTO** in `[profile.release]`, so Linux is at **28.3 MB**, back under 30 MB.
+Proposal for the owner: Windows/macOS will be ≈ 38 MB with Skia. Either (a) raise the budget for Skia builds to 40 MB, or (b) keep 30 MB and revisit Skia on Windows (Phase 1 measured Slint's software renderer as smooth there too, at −10 MB). To be measured in Windows CI. Dropping the accessibility bridge (−1.8 MB) is **not** proposed: screen-reader support is a v1 requirement.
+
+**Findings**
+1. With scaled JPEG decoding (jpeg-decoder DCT scaling to ≥ the screen size) a non-preloaded 12 MP JPEG costs ~27 ms on 4 cores. That is far inside the budget, so Lite's preload of only 1 image ahead is enough.
+2. The CPU renderer is faster *and* lighter than femtovg on llvmpipe in every metric. This confirms ADR 0004: a software GL stack must use Slint's software renderer. The GL probe does this automatically (first run on llvmpipe → Lite + software renderer from the next start).
+3. Peak RSS while flicking is dominated by the byte-budgeted image cache (Lite clamp 64–256 MB). On a real 2 GB Lite PC the cache budget is 200 MB (10 % of RAM).
+4. Bug found and fixed while measuring: single instance never worked on Linux, because `$XDG_RUNTIME_DIR/kinora/` was never created. Now verified: a second launch hands its file over in 11–17 ms, and a stale socket after a crash is replaced.
+
+**Still pending (needs real hardware):** owner's Mint PC (Intel iGPU + Mesa: femtovg vs software, Wayland session, Nemo "Open with"); a real Lite PC (2 cores without AVX2, 2 GB RAM, HDD: cold-cache numbers and the 10,000-file scan on an HDD); Windows (Skia + software, NASM/vcpkg libheif build); macOS (first build ever).

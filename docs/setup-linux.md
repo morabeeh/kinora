@@ -14,6 +14,10 @@ sudo apt install libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
                  libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
 # media libraries (needed from Phase 1: video and HEIC)
 sudo apt install libmpv-dev libheif-dev nasm   # nasm: build-time assembler for the AVIF decoder (rav1d)
+# HEIC needs libheif's HEVC decoder plugin at run time (without it: "a codec is missing")
+sudo apt install libheif-plugin-libde265
+# optional: tools to regenerate test_data/ and run the headless smoke test
+sudo apt install imagemagick libheif-examples libheif-plugin-x265 libjxl-tools ffmpeg xvfb xdotool
 # optional: a much faster linker for dev builds
 sudo apt install mold
 ```
@@ -69,3 +73,15 @@ SLINT_BACKEND=winit-software ./target/release/s4-video-sw ~/Videos/h264-1080p30.
 systemd-run --user --scope -p MemoryMax=2G taskset -c 0,1 ./target/release/s4-video-sw ~/Videos/h264-1080p30.mkv
 ```
 Note your Mint version (`cat /etc/linuxmint/info`), X11 or Wayland (`echo $XDG_SESSION_TYPE`), and the GL renderer (`glxinfo -B`, package `mesa-utils`). Then tell Claude Code what felt smooth. Those numbers decide the Linux defaults in ADR 0002/0004. (`s3-video-wid` is Windows-only.)
+
+## 6. Phase 2 check on the Mint PC (≈ 15 min)
+```bash
+git switch claude/adoring-wozniak-vhu81u && git pull
+cargo build --release -p kinora_app
+./target/release/kinora ~/Pictures/some-photo.jpg      # also try Nemo → right-click → Open With → Other → path to the binary
+```
+Then try the checklist in `docs/manual-tests/phase2.md` in a normal session and again with
+`./target/release/kinora --lite --renderer=software` (forced Lite). Send back `~/.local/share/kinora/logs/` (or the
+log path printed at start) plus how flicking through a big folder *felt*.
+Numbers: `./target/release/kinora --bench-startup photo.jpg` prints `BENCH first pixel ms=…`, and
+`RUST_LOG=info,kinora_bench=debug ./target/release/kinora photo.jpg` logs every navigation time.

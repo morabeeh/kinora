@@ -12,6 +12,14 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 06 | [Traits and `dyn`](06-traits-and-dyn.md) | interfaces, DI, generics constraints |
 | 07 | [Threads, channels, `Send`/`Sync`](07-threads-channels-send-sync.md) | `Thread`, `BlockingCollection`, `Dispatcher.Invoke` |
 | 08 | [Build scripts and linking](08-build-scripts-and-linking.md) | `NativeLibrary`, import `.lib` files, NuGet native assets |
+| 09 | [Closures and `move`](09-closures-and-move.md) | lambdas, `Func<>`/`Action<>`, captured variables |
+| 10 | [Generics and bounds](10-generics-and-bounds.md) | generic constraints, `IComparable<T>` |
+| 11 | [`RefCell`, `thread_local!`, re-entrancy](11-refcell-and-thread-local.md) | dispatcher-affine view-model, `[ThreadStatic]` |
+| 12 | [`Mutex` + `Condvar`, `catch_unwind`](12-mutex-condvar-catch-unwind.md) | `Monitor.Wait/Pulse`, try/catch in workers |
+| 13 | [`serde` and derives](13-serde-and-derive.md) | System.Text.Json + attributes, records |
+| 14 | [Property tests (`proptest`)](14-property-tests.md) | FsCheck |
+| 15 | [Slice patterns, `let … else`](15-patterns-let-else.md) | C# list patterns, `is not … return` |
+| 16 | [Cargo features and `cfg`](16-cargo-features.md) | `#if`, conditional package references |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.
