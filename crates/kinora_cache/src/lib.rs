@@ -1,5 +1,11 @@
-//! Caching for Kinora.
+//! Caches and background work for Kinora.
 //!
-//! Will contain: an LRU of decoded images budgeted in **bytes** (sized from the
-//! hardware profile), a smaller thumbnail LRU, and reuse of the freedesktop thumbnail
-//! cache (`~/.cache/thumbnails`) on Linux.
+//! - [`ByteLru`]: a least-recently-used cache limited by **bytes**, not item count.
+//! - [`WorkerPool`]: a fixed set of decode threads with job **priorities**, **generations**
+//!   (stale work is dropped when the user navigates) and panic isolation.
+
+mod lru;
+mod pool;
+
+pub use lru::ByteLru;
+pub use pool::{Completed, JobPanicked, WorkerPool};
