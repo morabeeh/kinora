@@ -523,6 +523,10 @@ fn startup_options(options: &PlayerOptions) -> Vec<(&'static str, String)> {
         VideoOutput::RenderApi => list.push(("vo", "libmpv".into())),
         VideoOutput::Window { wid } => {
             list.push(("wid", wid.to_string()));
+            // Keep the video output alive between files (overrides "no" above): creating
+            // and destroying mpv's X11 output for every video crashed Xlib after a few
+            // rounds in testing ("XIO fatal IO error 88").
+            list.push(("force-window", "yes".into()));
             if cfg!(windows) && !options.lite {
                 list.push(("vo", "gpu-next".into()));
                 list.push(("gpu-api", "d3d11".into()));

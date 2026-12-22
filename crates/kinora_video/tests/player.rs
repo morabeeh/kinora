@@ -63,6 +63,10 @@ fn loads_reports_duration_and_tracks_including_external_subtitles() {
         .find(|t| t.kind == TrackKind::Subtitle)
         .expect("clip.srt is loaded automatically");
     assert!(sub.external);
+    assert!(
+        sub.selected,
+        "external subtitles are shown by default: {sub:?}"
+    );
 }
 
 #[test]

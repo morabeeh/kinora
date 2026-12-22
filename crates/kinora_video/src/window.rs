@@ -194,8 +194,8 @@ mod imp {
             let ParentWindow::Win32(parent) = parent else {
                 return Err(VideoError::BackendUnavailable("not a Win32 window"));
             };
-            let address = usize::try_from(parent)
-                .map_err(|_| VideoError::Window("negative HWND".into()))?;
+            let address =
+                usize::try_from(parent).map_err(|_| VideoError::Window("negative HWND".into()))?;
             let parent: HWND = std::ptr::with_exposed_provenance_mut::<c_void>(address);
             let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
             let clip_children = isize::try_from(WS_CLIPCHILDREN).unwrap_or(0);
@@ -277,7 +277,9 @@ mod imp {
 
     impl Child {
         pub fn create(_parent: ParentWindow) -> Result<Self, VideoError> {
-            Err(VideoError::BackendUnavailable("no child-window video on macOS"))
+            Err(VideoError::BackendUnavailable(
+                "no child-window video on macOS",
+            ))
         }
         pub fn id(&self) -> i64 {
             match *self {}

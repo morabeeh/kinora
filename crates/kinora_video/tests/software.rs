@@ -51,7 +51,10 @@ fn software_backend_renders_fitted_colour_frames() {
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while frames.lock().unwrap().len() < 5 {
-        assert!(Instant::now() < deadline, "no frames from the software renderer");
+        assert!(
+            Instant::now() < deadline,
+            "no frames from the software renderer"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let frames = frames.lock().unwrap();

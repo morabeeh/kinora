@@ -205,7 +205,8 @@ impl GlOutput {
             h: c_int::try_from(texture.height).unwrap_or(1),
             internal_format: 0,
         };
-        // 0 = keep GL's bottom-up rows; the image is created with origin BottomLeft.
+        // 0 = mpv writes rows top-down into our FBO (1 is only for the default
+        // framebuffer), so the texture's origin is TopLeft (verified on femtovg).
         let mut flip: c_int = 0;
         let mut params = [
             ffi::MpvRenderParam {
@@ -313,11 +314,7 @@ impl FboTexture {
         // SAFETY: the texture is a complete RGBA 2D texture of this size in the UI's GL
         // context, and it stays alive while the image is shown: `GlOutput` keeps it until
         // the next texture replaces it, and the app swaps the image in the same frame.
-        unsafe {
-            slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(id, size)
-                .origin(slint::BorrowedOpenGLTextureOrigin::BottomLeft)
-                .build()
-        }
+        unsafe { slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(id, size).build() }
     }
 }
 
