@@ -12,11 +12,26 @@ default-run = "kinora"
 name = "kinora"
 path = "src/main.rs"
 
+[features]
+default = ["heif"]
+heif = ["kinora_decode/heif"]
+
 [dependencies]
 anyhow = { workspace = true }
+kinora_cache = { workspace = true }
+kinora_core = { workspace = true }
+kinora_decode = { workspace = true, default-features = false }
+kinora_platform = { workspace = true }
+rfd = { workspace = true }
 slint = { workspace = true }
 tracing = { workspace = true }
+tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+# ADR 0004: Skia (GPU) → software on Windows (and macOS, v1.1). Linux keeps FemtoVG → software
+# until the Mint PC measurements decide (docs/setup-linux.md §5).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+slint = { workspace = true, features = ["renderer-skia"] }
 
 [build-dependencies]
 slint-build = { workspace = true }

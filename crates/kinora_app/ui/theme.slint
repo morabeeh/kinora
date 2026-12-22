@@ -1,9 +1,23 @@
 // Design tokens. Never hard-code colours or sizes in components — add a token here.
 // Phase 4 expands this into the full light/dark/Lite theme from docs/design/UI_SPEC.md.
+// `lite` switches every effect to its software-renderer-safe variant (brief §6, §7.6).
 
 export global Theme {
+    in property <bool> lite: false;
+
     // Viewer canvas: photos look best on a dark background.
     out property <color> canvas-background: #1c1c1c;
+    out property <color> text: #f2f2f2;
+    out property <color> text-dim: #b8b8b8;
+    out property <color> accent: #4cc2ff;
+    // Floating bars: translucent normally, solid in Lite mode (no blending cost, same look).
+    out property <color> bar-background: lite ? #2b2b2b : #202020d0;
+    out property <color> bar-border: #3a3a3a;
+    out property <color> button-hover: #ffffff1f;
+    out property <color> button-pressed: #ffffff33;
+    out property <color> card-background: #2b2b2b;
+    out property <color> toast-background: lite ? #3a3a3a : #3a3a3ae6;
+    out property <color> error: #ff99a4;
 
     // 4-px spacing scale.
     out property <length> space-1: 4px;
@@ -12,6 +26,15 @@ export global Theme {
     out property <length> space-4: 16px;
     out property <length> space-6: 24px;
     out property <length> space-8: 32px;
+
+    out property <length> radius: 8px;
+    out property <length> radius-small: 4px;
+    out property <length> bar-height: 44px;
+    out property <length> font-size: 14px;
+    out property <length> font-size-title: 18px;
+
+    // Motion: 150 ms ease-out normally, instant in Lite mode.
+    out property <duration> motion: lite ? 0ms : 150ms;
 
     // Smallest window we design for: old 1366×768 laptops.
     out property <length> min-window-width: 640px;

@@ -23,15 +23,19 @@ kinora_edit = { path = "crates/kinora_edit" }
 kinora_platform = { path = "crates/kinora_platform" }
 
 # UI — used under its GPL-3.0 option. No Qt backend; FemtoVG (OpenGL) + software (CPU) renderers.
-slint = { version = "1.18.1", default-features = false, features = [
+# `~1.18` because we use the unstable winit accessor (file drop): it can change in minor releases.
+slint = { version = "~1.18.1", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit",
     "renderer-femtovg",
     "renderer-software",
     "accessibility",
+    "unstable-winit-030",
 ] }
-slint-build = "1.18.1"
+slint-build = "~1.18.1"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+tracing-appender = "0.2.6"
 
 # Image decoding (ADR 0005)
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "dds", "hdr", "exr", "rayon"] }
@@ -87,7 +91,7 @@ as_conversions = "deny"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"  # −2 MB vs thin (Phase 2: 30.3 → 28.3 MB on Linux); ~2 min slower release builds
 codegen-units = 1
 strip = true
 panic = "unwind" # required: worker threads use catch_unwind

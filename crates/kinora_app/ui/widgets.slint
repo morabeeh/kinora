@@ -1,0 +1,67 @@
+import { Theme } from "theme.slint";
+
+// A flat text button for the top bar. Icons (Fluent UI System Icons) arrive in Phase 4.
+export component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.tooltip != "" ? root.tooltip : root.text;
+    accessible-action-default => { root.clicked(); }
+    min-width: 36px;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Large round previous/next button shown at the window edges on hover.
+export component EdgeArrow inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> shown;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    width: 48px;
+    height: 48px;
+    border-radius: Theme.lite ? 0px : 24px;
+    background: touch.pressed ? #505050 : touch.has-hover ? #404040 : Theme.bar-background;
+    border-width: 1px;
+    border-color: Theme.bar-border;
+    opacity: root.shown || touch.has-hover ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion; easing: ease-out; }
+
+    Text {
+        text: root.glyph;
+        color: Theme.text;
+        font-size: 22px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
