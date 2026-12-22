@@ -1,7 +1,14 @@
-//! Pure logic for Kinora — no UI, no I/O side effects (only traits for them).
+//! Pure logic for Kinora — no UI, no I/O side effects.
 //!
-//! Will contain: `MediaItem`, `FolderModel`, natural sorting, the navigation state
-//! machine, the settings model, `HardwareProfile` tier rules, zoom/pan/crop math and
-//! the edit-stack model. Everything here is heavily unit-tested.
+//! Folder model and navigation, natural sorting, preloading plans, zoom/pan geometry,
+//! hardware tier rules and the settings model. Everything here is heavily unit-tested.
 //!
 //! Dependency rule: this crate depends on **no other Kinora crate**.
+
+pub mod folder;
+pub mod geometry;
+pub mod hardware;
+pub mod media;
+pub mod natural_sort;
+pub mod preload;
+pub mod settings;
