@@ -33,6 +33,18 @@ slint = { version = "1.18.1", default-features = false, features = [
 ] }
 slint-build = "1.18.1"
 
+# Image decoding (ADR 0005)
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "dds", "hdr", "exr", "rayon"] }
+jpeg-decoder = { version = "0.3.2", default-features = false }
+avif-decode = { version = "3.0.0", default-features = false }
+jxl-oxide = "0.12.6"
+libheif-rs = { version = "3.1.0", default-features = false, features = ["v1_17"] }
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "svgz"] }
+moxcms = "0.8.1"
+kamadak-exif = "0.6.2"
+fast_image_resize = "6.2.0"
+thiserror = "2.0.21"
+
 # Data & config
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"

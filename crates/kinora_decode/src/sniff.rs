@@ -1,0 +1,186 @@
+//! Content sniffing: the file's first bytes decide the format, the extension is only a
+//! fallback for formats without magic bytes (TGA) or text formats (SVG).
+
+/// Formats Kinora can decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(missing_docs, reason = "variant names are the format names")]
+pub enum Format {
+    Jpeg,
+    Png,
+    Gif,
+    WebP,
+    Avif,
+    Heif,
+    Jxl,
+    Bmp,
+    Ico,
+    Tiff,
+    Tga,
+    Pnm,
+    Qoi,
+    Dds,
+    Hdr,
+    Exr,
+    Svg,
+}
+
+impl Format {
+    /// Short display name ("JPEG", "HEIF"…).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Jpeg => "JPEG",
+            Self::Png => "PNG",
+            Self::Gif => "GIF",
+            Self::WebP => "WebP",
+            Self::Avif => "AVIF",
+            Self::Heif => "HEIF",
+            Self::Jxl => "JPEG XL",
+            Self::Bmp => "BMP",
+            Self::Ico => "ICO",
+            Self::Tiff => "TIFF",
+            Self::Tga => "TGA",
+            Self::Pnm => "PNM",
+            Self::Qoi => "QOI",
+            Self::Dds => "DDS",
+            Self::Hdr => "HDR",
+            Self::Exr => "OpenEXR",
+            Self::Svg => "SVG",
+        }
+    }
+}
+
+/// Detects the format from content, then from `extension`. `None` = unknown.
+///
+/// ```
+/// use kinora_decode::{sniff, Format};
+/// assert_eq!(sniff(b"\x89PNG\r\n\x1a\n....", Some("jpg")), Some(Format::Png));
+/// assert_eq!(sniff(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8], Some("tga")), Some(Format::Tga));
+/// ```
+#[must_use]
+pub fn sniff(bytes: &[u8], extension: Option<&str>) -> Option<Format> {
+    by_content(bytes).or_else(|| by_extension(bytes, extension?))
+}
+
+fn by_content(bytes: &[u8]) -> Option<Format> {
+    let at = |range: std::ops::Range<usize>| bytes.get(range).unwrap_or_default();
+    let format = match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Format::Jpeg,
+        [0x89, b'P', b'N', b'G', ..] => Format::Png,
+        [b'G', b'I', b'F', b'8', ..] => Format::Gif,
+        [0xFF, 0x0A, ..] | [0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', ..] => Format::Jxl,
+        [b'B', b'M', ..] => Format::Bmp,
+        [0, 0, 1 | 2, 0, ..] if is_ico(bytes) => Format::Ico,
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Format::Tiff,
+        [b'q', b'o', b'i', b'f', ..] => Format::Qoi,
+        [b'D', b'D', b'S', b' ', ..] => Format::Dds,
+        [0x76, 0x2F, 0x31, 0x01, ..] => Format::Exr,
+        [b'#', b'?', ..] => Format::Hdr,
+        [b'P', b'1'..=b'7', ..] => Format::Pnm,
+        _ if at(0..4) == b"RIFF" && at(8..12) == b"WEBP" => Format::WebP,
+        _ if at(4..8) == b"ftyp" => match at(8..12) {
+            b"avif" | b"avis" => Format::Avif,
+            b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => {
+                // `mif1` is generic HEIF; AVIF files often use it with an `avif` compatible brand.
+                if compatible_brands(bytes).any(|b| b == b"avif")
+                    && !compatible_brands(bytes).any(|b| b == b"heic")
+                {
+                    Format::Avif
+                } else {
+                    Format::Heif
+                }
+            }
+            _ => return None,
+        },
+        _ if looks_like_svg(bytes) => Format::Svg,
+        _ => return None,
+    };
+    Some(format)
+}
+
+/// ICO/CUR: reserved 0, type 1 or 2, image count ≥ 1, and a sane first entry.
+fn is_ico(bytes: &[u8]) -> bool {
+    let count = bytes
+        .get(4..6)
+        .and_then(|c| <[u8; 2]>::try_from(c).ok())
+        .map_or(0, u16::from_le_bytes);
+    let reserved = bytes.get(9).copied().unwrap_or(1);
+    count > 0 && count < 256 && reserved == 0
+}
+
+fn compatible_brands(bytes: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
+    let size = bytes
+        .get(0..4)
+        .and_then(|s| <[u8; 4]>::try_from(s).ok())
+        .map_or(0, u32::from_be_bytes);
+    let end = usize::try_from(size).unwrap_or(0).min(bytes.len());
+    bytes
+        .get(16..end)
+        .unwrap_or_default()
+        .as_chunks::<4>()
+        .0
+        .iter()
+}
+
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    // gzip (svgz) is handled by extension; plain SVG must mention <svg early on.
+    let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
+    let text = String::from_utf8_lossy(head);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    (trimmed.starts_with("<?xml") || trimmed.starts_with("<svg") || trimmed.starts_with("<!--"))
+        && text.contains("<svg")
+}
+
+fn by_extension(bytes: &[u8], extension: &str) -> Option<Format> {
+    match extension.to_ascii_lowercase().as_str() {
+        // TGA has no magic number; require a plausible header so random bytes aren't "TGA".
+        "tga" if bytes.len() >= 18 && matches!(bytes.get(2), Some(1..=3 | 9..=11)) => {
+            Some(Format::Tga)
+        }
+        "svgz" if bytes.starts_with(&[0x1F, 0x8B]) => Some(Format::Svg),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn magic_numbers() {
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0], None), Some(Format::Jpeg));
+        assert_eq!(sniff(b"GIF89a", None), Some(Format::Gif));
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 ", None), Some(Format::WebP));
+        assert_eq!(
+            sniff(b"\0\0\0\x18ftypavif\0\0\0\0mif1", None),
+            Some(Format::Avif)
+        );
+        assert_eq!(
+            sniff(b"\0\0\0\x18ftypheic\0\0\0\0mif1", None),
+            Some(Format::Heif)
+        );
+        assert_eq!(
+            sniff(b"\0\0\0\x18ftypmif1\0\0\0\0avif", None),
+            Some(Format::Avif)
+        );
+        assert_eq!(sniff(b"\0\0\0\x18ftypmp42\0\0\0\0isom", None), None);
+        assert_eq!(sniff(b"qoif", None), Some(Format::Qoi));
+        assert_eq!(sniff(b"P6\n1 1\n255\n", None), Some(Format::Pnm));
+        assert_eq!(
+            sniff(b"<?xml version=\"1.0\"?>\n<svg xmlns=", Some("txt")),
+            Some(Format::Svg)
+        );
+    }
+
+    #[test]
+    fn content_beats_extension() {
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n", Some("jpg")), Some(Format::Png));
+    }
+
+    #[test]
+    fn unknown_stays_unknown() {
+        assert_eq!(sniff(b"hello world", Some("jpg")), None);
+        assert_eq!(sniff(b"", None), None);
+        assert_eq!(sniff(b"\0\0\x07\0", Some("tga")), None);
+    }
+}

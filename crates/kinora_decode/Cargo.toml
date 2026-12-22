@@ -7,7 +7,27 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["heif"]
+# HEIC/HEIF through the system libheif (LGPL, always dynamically linked).
+heif = ["dep:libheif-rs"]
+
 [dependencies]
+avif-decode = { workspace = true }
+kinora_core = { workspace = true }
+fast_image_resize = { workspace = true }
+image = { workspace = true }
+jpeg-decoder = { workspace = true }
+jxl-oxide = { workspace = true }
+kamadak-exif = { workspace = true }
+libheif-rs = { workspace = true, optional = true }
+moxcms = { workspace = true }
+resvg = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true
