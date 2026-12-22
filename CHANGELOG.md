@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Docs: Phase 2 measurements in `docs/perf.md`, manual checklist `docs/manual-tests/phase2.md`, Linux setup additions, learning notes 09–16.
 
 #### Known issues
-- Release binary: 28.3 MB on Linux with fat LTO (now the release profile), but ≈ 38 MB expected on Windows with Skia, over the 30 MB budget. Options in `docs/perf.md`; decision pending.
+- Release binary: 28.3 MB on Linux with fat LTO (now the release profile); ≈ 38 MB expected on Windows with Skia. Owner decision (2026-12-22): budget 40 MB for Skia builds, Skia stays on Windows.
 - Not verified headless: drag-and-drop, the native open dialog, window raise on single-instance hand-over, screen reader.
 
 ### Phase 1 — technical spike (Windows; Linux pending)
