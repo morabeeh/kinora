@@ -39,11 +39,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev \
-            libheif-dev libheif-plugin-libde265 nasm
+            libheif-dev libheif-plugin-libde265 nasm libmpv-dev
 
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
-        run: brew install libheif nasm pkgconf
+        run: brew install libheif nasm pkgconf mpv
 
       - name: Install NASM (Windows)
         if: runner.os == 'Windows'
@@ -66,6 +66,32 @@ jobs:
           echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
           echo "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
           echo "C:\vcpkg\installed\x64-windows\bin" >> $env:GITHUB_PATH
+
+      # libmpv (dynamically linked, LGPL) from the shinchiro builds, as in docs/setup-windows.md.
+      # Not the x86_64-v3 build (AVX2). CI only: release packaging (Phase 8) must pin a
+      # release and its SHA-256 instead of taking the latest one.
+      - name: Install libmpv (Windows)
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "$env:RUNNER_TEMP\mpv"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download -R shinchiro/mpv-winbuild-cmake -p "mpv-dev-x86_64-2*.7z" -D $dir
+          $archive = Get-ChildItem $dir -Filter *.7z | Select-Object -First 1
+          Write-Host "libmpv archive: $($archive.Name)"
+          Write-Host "SHA-256: $((Get-FileHash $archive.FullName -Algorithm SHA256).Hash)"
+          7z x $archive.FullName "-o$dir" -y | Out-Null
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $tools = Get-ChildItem "$vs\VC\Tools\MSVC" | Sort-Object Name | Select-Object -Last 1
+          $bin = "$($tools.FullName)\bin\Hostx64\x64"
+          Push-Location $dir
+          $exports = & "$bin\dumpbin.exe" /exports libmpv-2.dll | Select-String '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(mpv_\w+)' | % { $_.Matches[0].Groups[1].Value }
+          Set-Content mpv.def -Encoding ascii -Value (@('LIBRARY libmpv-2.dll','EXPORTS') + $exports)
+          & "$bin\lib.exe" /nologo /def:mpv.def /out:mpv.lib /machine:x64
+          Pop-Location
+          echo "KINORA_MPV_DIR=$dir" >> $env:GITHUB_ENV
+          echo "$dir" >> $env:GITHUB_PATH
 
       # rust-toolchain.toml pins the exact version; rustup installs it on demand.
       - name: Install pinned Rust toolchain
@@ -96,6 +122,12 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick
           bash xtask/scripts/headless-smoke.sh target/release/kinora test_data/images smoke --renderer=software
+
+      - name: Headless video smoke test (Linux, backends C and B)
+        if: runner.os == 'Linux'
+        run: |
+          KINORA_VIDEO_BACKEND=software bash xtask/scripts/headless-video-smoke.sh target/release/kinora test_data smoke/video-software --renderer=software
+          KINORA_VIDEO_BACKEND=window bash xtask/scripts/headless-video-smoke.sh target/release/kinora test_data smoke/video-window --renderer=software
 
       - name: Upload smoke screenshots
         if: runner.os == 'Linux' && always()
