@@ -162,6 +162,8 @@ pub struct Video {
     ready: bool,
     opened_at: Option<Instant>,
     loaded_at: Option<Instant>,
+    /// mpv restarted playback for the current file: its frames are now this file's.
+    restarted: bool,
     hint: Hint,
     lite: bool,
     cores: usize,
@@ -229,6 +231,7 @@ impl Video {
             ready: false,
             opened_at: None,
             loaded_at: None,
+            restarted: false,
             hint: Hint::None,
             lite: ui.lite,
             cores: ui.cores,
@@ -249,6 +252,9 @@ impl Video {
 
     /// Shows `path` (the current item became a video).
     pub fn enter(&mut self, path: &Path) {
+        if ACTIVE.get() {
+            self.log_stats(); // video → video
+        }
         ACTIVE.set(true);
         self.generation = self.generation.wrapping_add(1);
         self.current = Some(path.to_path_buf());
@@ -260,6 +266,7 @@ impl Video {
         };
         self.opened_at = Some(Instant::now());
         self.loaded_at = None;
+        self.restarted = false;
         GL.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 slot.has_frame = false;
@@ -532,8 +539,8 @@ impl Video {
     }
 
     fn on_software_frame(&mut self, frame: &VideoFrame) {
-        // Frames rendered before the new file loaded belong to the previous video.
-        if self.current.is_none() || self.loaded_at.is_none() {
+        // Frames rendered before mpv restarted playback belong to the previous video.
+        if self.current.is_none() || !self.restarted {
             return;
         }
         let Some(ui) = self.window.upgrade() else {
@@ -588,6 +595,7 @@ impl Video {
     }
 
     fn on_playback_restart(&mut self) {
+        self.restarted = true;
         let Some(active) = self.active.as_ref() else {
             return;
         };
