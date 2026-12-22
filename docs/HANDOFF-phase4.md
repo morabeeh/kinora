@@ -7,6 +7,12 @@ Read this first, then `CLAUDE.md` (standing rules, they override everything here
 - Never push to `main`. Push only to `claude/adoring-wozniak-vhu81u`. No pull request unless the owner asks.
 - CI has **never run** on Phase 2/3 (GitHub access was broken until the push). After the first push, trigger it: `gh api -X POST repos/morabeeh/kinora/actions/workflows/ci.yml/dispatches -f ref=claude/adoring-wozniak-vhu81u`. Watch it, and fix what fails before Phase 4 work: Windows and macOS have never been built. Expect problems in: the Windows libmpv step (downloads shinchiro's latest `mpv-dev-x86_64-2*.7z`, builds `mpv.lib` with dumpbin/lib), the vcpkg libheif step, the Win32 code in `crates/kinora_app/src/video.rs` (`parent_window`) and `crates/kinora_video/src/window.rs`, and macOS (first build ever; `brew install mpv`). Record the Windows release binary size (budget **40 MB** with Skia, owner decision 2026-12-22).
 
+## 0b. Owner decision: which Phase 2 (2026-12-23)
+GitHub also has branch `phase2/image-viewer`: an older Phase 2 built on Windows (2026-10-15), with PR #1 open and a `docs/ROADMAP.md` that lists Phase 3 as "not started". The owner chose **this branch** (cloud Phase 2 + Phase 3) as the line of work. So:
+- Close PR #1 without merging. Leave a short comment: "Superseded by branch claude/adoring-wozniak-vhu81u (Phase 2 + 3), owner decision 2026-12-23", ending with the footer required by your instructions. Don't delete the branch: it holds the Windows Phase 2 measurements.
+- Useful from that branch, to read only and not merge: its Windows numbers in `docs/perf.md` (software renderer ≈ 128 ms / 83 MB vs Skia ≈ 350 ms / 300 MB first pixel/RSS on Windows) and its open question on the **Windows default renderer** (software vs Skia). The owner hasn't decided that yet; ask in the Phase 4 summary. The binary budget is already decided (40 MB with Skia).
+- This branch's Phase 2 has **never been built or run on Windows**. The first CI run is its first Windows build.
+
 ## 1. Status
 | Phase | State |
 |---|---|
