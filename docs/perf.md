@@ -197,3 +197,32 @@ Proposal for the owner: Windows/macOS will be ≈ 38 MB with Skia. Either (a) ra
 4. Bug found and fixed while measuring: single instance never worked on Linux, because `$XDG_RUNTIME_DIR/kinora/` was never created. Now verified: a second launch hands its file over in 11–17 ms, and a stale socket after a crash is replaced.
 
 **Still pending (needs real hardware):** owner's Mint PC (Intel iGPU + Mesa: femtovg vs software, Wayland session, Nemo "Open with"); a real Lite PC (2 cores without AVX2, 2 GB RAM, HDD: cold-cache numbers and the 10,000-file scan on an HDD); Windows (Skia + software, NASM/vcpkg libheif build); macOS (first build ever).
+
+## Phase 3 — video playback (2026-12-22, Linux cloud container, release build)
+**Machine:** the same container as Phase 2 (4 vCPU, no GPU: llvmpipe only, no VA-API/VDPAU, so **all decoding is in software**; no audio device, so mpv plays silently). libmpv 0.37 (Ubuntu 24.04 = Mint 22). Xvfb 1366×768, window 1366×740.
+Test files (generated with FFmpeg, `testsrc2` + sine, in the scratchpad, not committed): 1080p30 H.264 + AAC, 20 s, 5.5 Mbit/s; 2160p30 HEVC (x265 ultrafast), 20 s, 13 Mbit/s; plus the small fixtures in `test_data/videos`.
+Tools: `kinora_bench` log lines `video first frame ms=…` (from the item becoming current until the first frame is visible, mpv start-up included for the first video) and `video stats` (drops, when the video is left or the app quits); CPU % = utime+stime over 8 s of playback (100 % = one core); `KINORA_VIDEO_BACKEND=texture|window|software` forces a backend; Lite simulated with `--lite` + `taskset`.
+
+| Metric (§10) | Typical budget | Measured, 4 cores | Lite budget | Measured, simulated Lite | |
+|---|---|---|---|---|---|
+| 1080p H.264 → first frame, **first video** (mpv cold) | ≤ 700 ms | **C 369–396 ms**, **B 305–310 ms**; A (femtovg on llvmpipe, forced) 1.3 s | ≤ 2 s | C 376–390 ms, B 190–319 ms (2 / 1 cores) | ✅ (A on software GL: not used, see below) |
+| 1080p H.264 → first frame, **mpv warm** (next video) | ≤ 300 ms | **C 143–182 ms**, **B 161 ms** | ≤ 1 s | C 46–163 ms, B 53–164 ms | ✅ |
+| 1080p H.264 30 fps playback | no dropped frames | **0 decoder drops**; output drops 0 (1 in the first 2.6 s of the very first video) | no visible stutter | 0 / 0 on 2 cores **and on 1 core** | ✅ |
+| CPU, 1080p30 H.264 | — | C 54 %, B 41 % (A on llvmpipe: 360 %) | — | C 45 %, B 38 % (2 cores) | |
+| CPU, 2160p30 HEVC | — | C 154 %, B 142 % | — | C 138–146 %, B 130–143 % (2 cores), 0 decoder drops | |
+| RSS while playing 1080p | — | C 159 MB, B 228 MB, A 337 MB | — | C 144 MB, B 225 MB | |
+| RSS while playing 2160p HEVC | — | C 339 MB, B 405 MB | — | C 276 MB, B 338 MB | |
+| Quit (Ctrl+Q) while a video plays | — | 100–300 ms | | | |
+| Release binary (Linux) | ≤ 30 MB | **28.9 MB** (+0.6 MB for video; libmpv itself is a system library) | | | ✅ |
+
+**Backend choice actually made here (automatic):** the UI starts on femtovg, the GPU probe finds llvmpipe → Lite mode, texture backend A dropped → **B (mpv's window)**. With the software UI renderer A is impossible, so even `KINORA_VIDEO_BACKEND=texture` falls back to B. Verified in the logs.
+
+**Findings**
+1. **Backend C** (mpv software render, ≤ 854×480 frames scaled by Slint) is cheap: 45–54 % of one core for 1080p, lighter in RAM than B. **B** is the lightest on CPU. **A on software GL** costs 360 % CPU (llvmpipe compositing a 1080p texture every frame): this is why ADR 0004/0002 skip A without a real GPU. A works (picture, subtitles, resize) but must be measured on the Mint PC's Intel GPU.
+2. Under Xvfb mpv rejects llvmpipe for `vo=gpu` ("suspected software renderer") and uses its legacy `vo=x11`. On the Mint PC (real Intel GL) `vo=gpu` will be used, which is not measured here.
+3. **Bug found and fixed:** with `force-window=no`, mpv destroyed and re-created its X11 output for every video, and the third re-creation killed the process ("XIO fatal IO error 88"). Backend B now keeps its output alive (`force-window=yes`).
+4. **Bug found and fixed:** backend A's picture was upside down (`FLIP_Y=0` already gives top-down rows in an FBO, so the texture origin is TopLeft).
+5. **Bug found and fixed:** the transport bar covered the bottom of the video, and the subtitles with it. The video is now fitted above the bar. Pop-up menus and the stutter hint would sit under B's native window, so menus open inline (the bar grows and the video window shrinks), and with B the hint/toasts use the top bar.
+6. The "may stutter" hint fires for 2160p HEVC in Lite mode (software decoding). On this container it would not have been needed (0 drops), because `testsrc2` is easy to decode. Real 4K camera footage on a 2-core Celeron is much harder, so the heuristic stays as the brief describes. The hint also fires at run time if ≥ 30 decoder drops happen in the first 20 s.
+
+**Still pending (needs real hardware):** Mint PC (Intel iGPU: backend A vs B on X11, VA-API hardware decoding, Wayland session → A or C, audio output, `vo=gpu`); Windows (B with `gpu-next`/D3D11 and the Win32 child window, never run since Phase 1's spike; A on Skia); a real Lite PC (2 cores without AVX2: 1080p H.264 and the hint on real 4K files); macOS (A/C only, first build ever).

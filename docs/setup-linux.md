@@ -85,3 +85,7 @@ Then try the checklist in `docs/manual-tests/phase2.md` in a normal session and 
 log path printed at start) plus how flicking through a big folder *felt*.
 Numbers: `./target/release/kinora --bench-startup photo.jpg` prints `BENCH first pixel ms=…`, and
 `RUST_LOG=info,kinora_bench=debug ./target/release/kinora photo.jpg` logs every navigation time.
+
+## 7. Phase 3 check on the Mint PC (≈ 20 min)
+Follow `docs/manual-tests/phase3.md` (section "Linux Mint"). The most useful result for me is a short note on backend A (`KINORA_VIDEO_BACKEND=texture`) vs B (`=window`) with one 1080p and one 4K file (smoothness, CPU in `top`), plus the lines `video backend started`, `video decoder` and `video first frame` from `~/.local/share/kinora/logs/`.
+

@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Phase 3 — video playback (implemented and tested on Linux in the cloud; owner check on Mint/Windows pending)
+- `kinora_video`: our own minimal libmpv bindings (client API 2.x, dynamically linked), a safe `Player` with an event thread and observed properties, hardened start-up options (no config files, scripts, ytdl, OSC or mpv key bindings), and the three output backends of ADR 0002: A (render API → OpenGL texture in the Slint scene, 150 ms resize debounce), B (mpv in a native child window: X11 via x11rb, Win32), C (software render on its own thread, ≤ 854×480).
+- `kinora_core`: backend order per platform and session, the "may stutter" heuristic, clock/speed helpers, `[video]` settings (autoplay, volume, mute, hardware decoding, arrow keys seek, skip seconds, backend).
+- `kinora_app`: videos in the same folder navigation as photos (the photo stays until the first frame), lazy mpv start on the first video, automatic fallback to the next backend, transport bar (seek bar with buffered range and hover time, ±10 s, previous/next, play/pause, volume and mute, speed, loop, audio and subtitle tracks, save frame, full screen), video keys (Space/K, J/L, Shift+←/→, `,`/`.`, ↑/↓, M, double-click), non-blocking "may stutter — Open with VLC" hint, remembered volume/mute, `KINORA_VIDEO_BACKEND` override for testing.
+- CI: libmpv on Linux, macOS (Homebrew) and Windows (shinchiro dev build + generated import library); headless video smoke test (backends C and B) under Xvfb.
+- Test fixtures: small H.264/HEVC clips with subtitles and a truncated file (`test_data/generate.sh`).
+- Docs: Phase 3 measurements in `docs/perf.md`, ADR 0002 implementation notes, manual checklist `docs/manual-tests/phase3.md`, learning notes 17–18.
+
+#### Known issues
+- The transport bar doesn't auto-hide yet (Phase 4, UI polish), so the video is fitted above it.
+- Windows CI downloads the *latest* shinchiro libmpv build and only logs its SHA-256; release packaging (Phase 8) must pin one.
+- Not verified in the cloud: audio output, hardware decoding (VA-API/D3D11), backend B on Windows, A on a real GPU, Wayland, full screen, screen reader.
+
 ### Phase 2 — core image viewer (implemented and tested on Linux in the cloud; owner check on Mint/Windows pending)
 - `kinora_core`: folder model with natural sort and a navigation state machine; preload planning; fit/zoom/pan geometry; hardware tiers and Lite-mode budgets; settings (TOML). Unit and property tests.
 - `kinora_decode`: content sniffing; JPEG (DCT-scaled decode for screen-sized and huge images), PNG/APNG, GIF, WebP, TIFF, BMP, ICO, TGA, PNM, QOI, DDS, HDR, EXR, HEIC (system libheif, dynamically linked), AVIF (rav1d), JPEG XL, SVG; EXIF orientation, ICC → sRGB, embedded thumbnails, animations; panic isolation and decompression-bomb guards; fuzz-style property test.

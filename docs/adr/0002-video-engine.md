@@ -50,6 +50,12 @@ Rules that come from the measurements:
 - Use the **baseline** `mpv-dev-x86_64` build. Never use the `x86_64-v3` build, which requires AVX2 and would break the Lite tier.
 - `libmpv-2.dll` is about 118 MB (FFmpeg included). The MSVC import library is generated with `lib /def` from the DLL's exports.
 
+## Phase 3 implementation notes (2026-12-22, Linux cloud container)
+- Implemented as proposed: order **Windows B → A → C**, **Linux/macOS A → B → C**, with A dropped when the UI isn't on real GPU OpenGL (software renderer or llvmpipe), B dropped on Wayland/macOS (no X11/Win32 handle). Override for testing: `KINORA_VIDEO_BACKEND`. A backend that fails at start or on the first file is dropped, and the next one plays the same file (`crates/kinora_core/src/video.rs`, `crates/kinora_app/src/video.rs`).
+- Bindings: our own minimal FFI (`crates/kinora_video/src/ffi.rs`, client API 2.x checked at start-up) instead of `libmpv2`, so the linked library (dynamic, `-lmpv`) and every `unsafe` block are ours to audit.
+- B keeps mpv's output alive between files (`force-window=yes`); re-creating it crashed Xlib after a few files. With B, everything Slint draws (menus, hint, toasts) avoids the area of mpv's window.
+- Measured in the cloud (no GPU): B and C meet the 1080p budgets, even on 1 core (`docs/perf.md` Phase 3). The Linux order still needs the Mint PC.
+
 ## Still pending (not hidden)
 - Linux X11/Wayland measurements on the Mint PC; VA-API on Intel.
 - A real low-end CPU / 2-core VM. This CPU's cores are roughly 3× faster than a Lite Celeron.

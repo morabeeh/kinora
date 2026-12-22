@@ -20,6 +20,8 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 14 | [Property tests (`proptest`)](14-property-tests.md) | FsCheck |
 | 15 | [Slice patterns, `let … else`](15-patterns-let-else.md) | C# list patterns, `is not … return` |
 | 16 | [Cargo features and `cfg`](16-cargo-features.md) | `#if`, conditional package references |
+| 17 | [Our own libmpv bindings](17-ffi.md) | hand-written P/Invoke, `SafeHandle`, `GCHandle` callbacks |
+| 18 | [`Rc` and drop order](18-rc-and-drop-order.md) | `IDisposable` and dispose order |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.
