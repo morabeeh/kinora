@@ -20,14 +20,28 @@ fn socket_name() -> std::io::Result<Name<'static>> {
         .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
         .filter(|_| cfg!(unix));
     if let Some(dir) = runtime {
-        let path = dir.join("kinora.sock");
-        return path
-            .into_os_string()
-            .to_fs_name::<GenericFilePath>()
-            .map(Name::into_owned);
+        return path_name(&socket_path_in(&dir)?);
     }
     format!("kinora-{user}.sock")
         .to_ns_name::<GenericNamespaced>()
+        .map(Name::into_owned)
+}
+
+/// Returns the socket path inside `dir`, creating `dir` first if needed. The folder is
+/// private to the user (mode 0700 on Unix): `directories` points at
+/// `$XDG_RUNTIME_DIR/kinora`, which nothing else creates.
+fn socket_path_in(dir: &std::path::Path) -> std::io::Result<PathBuf> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    Ok(dir.join("kinora.sock"))
+}
+
+fn path_name(path: &std::path::Path) -> std::io::Result<Name<'static>> {
+    path.as_os_str()
+        .to_fs_name::<GenericFilePath>()
         .map(Name::into_owned)
 }
 
@@ -51,9 +65,20 @@ pub struct Server {
 /// Tries to forward `files` to a running instance; otherwise starts listening and calls
 /// `on_files` (on a background thread) whenever a later launch sends files.
 pub fn start(files: &[PathBuf], on_files: impl Fn(Vec<PathBuf>) + Send + 'static) -> Startup {
-    let Ok(name) = socket_name() else {
-        return Startup::Standalone;
-    };
+    match socket_name() {
+        Ok(name) => start_at(name, files, on_files),
+        Err(err) => {
+            tracing::warn!(%err, "single-instance socket name unavailable");
+            Startup::Standalone
+        }
+    }
+}
+
+fn start_at(
+    name: Name<'static>,
+    files: &[PathBuf],
+    on_files: impl Fn(Vec<PathBuf>) + Send + 'static,
+) -> Startup {
     if let Ok(mut stream) = Stream::connect(name.clone()) {
         let message: String = files
             .iter()
@@ -106,5 +131,53 @@ pub fn start(files: &[PathBuf], on_files: impl Fn(Vec<PathBuf>) + Send + 'static
     match spawned {
         Ok(thread) => Startup::Primary(Server { _thread: thread }),
         Err(_) => Startup::Standalone,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn creates_missing_private_runtime_folder() {
+        let base = std::env::temp_dir().join(format!("kinora-si-dir-{}", std::process::id()));
+        let dir = base.join("kinora");
+        let _ = std::fs::remove_dir_all(&base);
+        let path = socket_path_in(&dir).unwrap();
+        assert_eq!(path, dir.join("kinora.sock"));
+        assert!(dir.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn second_launch_forwards_files_to_the_primary() {
+        let base = std::env::temp_dir().join(format!("kinora-si-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let path = socket_path_in(&base.join("kinora")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let primary = start_at(path_name(&path).unwrap(), &[], move |files| {
+            let _ = tx.send(files);
+        });
+        assert!(matches!(primary, Startup::Primary(_)), "{primary:?}");
+
+        let file = base.join("photo.jpg");
+        let second = start_at(
+            path_name(&path).unwrap(),
+            std::slice::from_ref(&file),
+            |_| {},
+        );
+        assert!(matches!(second, Startup::Forwarded), "{second:?}");
+        let received = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(received, vec![file]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
