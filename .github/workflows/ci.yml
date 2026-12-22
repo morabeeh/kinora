@@ -29,15 +29,43 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Ubuntu 24.04 is the base of Linux Mint 22. These are the packages Slint's winit
-      # backend needs; docs/setup-linux.md lists the same set for developers.
+      # Ubuntu 24.04 is the base of Linux Mint 22. Slint's winit backend, libheif (HEIC,
+      # linked dynamically) with its HEVC decoder plugin, and NASM (rav1d's SIMD code for
+      # AVIF). docs/setup-linux.md lists the same set for developers.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+            libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev \
+            libheif-dev libheif-plugin-libde265 nasm
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install libheif nasm pkgconf
+
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+
+      # libheif as DLLs from vcpkg (preinstalled on the runner), as in docs/setup-windows.md.
+      - name: Cache vcpkg libheif
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-libheif-x64-windows-v1
+
+      - name: Install libheif (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          C:\vcpkg\vcpkg.exe install "libheif[core]:x64-windows" --disable-metrics
+          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+          echo "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
+          echo "C:\vcpkg\installed\x64-windows\bin" >> $env:GITHUB_PATH
 
       # rust-toolchain.toml pins the exact version; rustup installs it on demand.
       - name: Install pinned Rust toolchain
@@ -56,6 +84,26 @@ jobs:
 
       - name: Build (release)
         run: cargo build --workspace --release --locked
+
+      - name: Release binary size
+        shell: bash
+        run: ls -l target/release/kinora target/release/kinora.exe 2>/dev/null || true
+
+      # Runs the real app under a virtual X server with the CPU renderer: opens every test
+      # image, navigates, zooms, rotates and quits with Ctrl+Q. Fails if it crashes.
+      - name: Headless smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick
+          bash xtask/scripts/headless-smoke.sh target/release/kinora test_data/images smoke --renderer=software
+
+      - name: Upload smoke screenshots
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-screenshots
+          path: smoke
+          if-no-files-found: ignore
 
   deny:
     name: cargo-deny (licenses, advisories, sources)
