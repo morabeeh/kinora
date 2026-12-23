@@ -59,7 +59,7 @@ Build scripts look in `KINORA_MPV_DIR` (default `%USERPROFILE%\dev\kinora-tools\
 git clone https://github.com/microsoft/vcpkg.git $env:USERPROFILE\dev\kinora-tools\vcpkg
 cd $env:USERPROFILE\dev\kinora-tools\vcpkg
 .\bootstrap-vcpkg.bat -disableMetrics
-.\vcpkg.exe install "libheif[core,hevc]:x64-windows" --disable-metrics   # ~3 min; `hevc` = x265 encoder, only to generate test files
+.\vcpkg.exe install "libheif[core,libde265,hevc]:x64-windows" --disable-metrics   # ~3 min; `libde265` = HEVC decoder (needed to view HEIC), `hevc` = x265 encoder (only to generate test files)
 $env:VCPKG_ROOT = "$env:USERPROFILE\dev\kinora-tools\vcpkg"; $env:VCPKGRS_DYNAMIC = "1"
 # run time: add vcpkg\installed\x64-windows\bin to PATH
 ```

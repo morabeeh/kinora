@@ -52,17 +52,18 @@ jobs:
           echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
 
       # libheif as DLLs from vcpkg (preinstalled on the runner), as in docs/setup-windows.md.
+      # `[core]` drops the default features, so the libde265 HEVC decoder is named explicitly.
       - name: Cache vcpkg libheif
         if: runner.os == 'Windows'
         uses: actions/cache@v6
         with:
           path: C:\vcpkg\installed
-          key: vcpkg-libheif-x64-windows-v1
+          key: vcpkg-libheif-x64-windows-v2
 
       - name: Install libheif (Windows)
         if: runner.os == 'Windows'
         run: |
-          C:\vcpkg\vcpkg.exe install "libheif[core]:x64-windows" --disable-metrics
+          C:\vcpkg\vcpkg.exe install "libheif[core,libde265]:x64-windows" --disable-metrics
           echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
           echo "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
           echo "C:\vcpkg\installed\x64-windows\bin" >> $env:GITHUB_PATH
