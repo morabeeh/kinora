@@ -458,6 +458,9 @@ impl Video {
             .flatten();
         match raw {
             None => Ok(None),
+            // `h.window` is a C `unsigned long`: 64-bit on Linux, so it is narrowed to an X11
+            // XID. Xlib handles never occur on Windows, where the type is already 32-bit.
+            #[cfg(not(windows))]
             Some(RawWindowHandle::Xlib(h)) => {
                 Ok(u32::try_from(h.window).ok().map(ParentWindow::X11))
             }
