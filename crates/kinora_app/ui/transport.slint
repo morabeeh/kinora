@@ -156,7 +156,7 @@ export component TransportBar inherits Rectangle {
     background: root.solid ? Theme.bar-solid : Theme.bar-background;
     drop-shadow-blur: root.solid ? 0px : Theme.shadow-blur;
     drop-shadow-color: Theme.shadow;
-    Rectangle { height: 1px; y: 0; background: Theme.flat || root.solid ? Theme.bar-border : transparent; }
+    Rectangle { height: 1px; y: 0; background: Theme.no-shadows || root.solid ? Theme.bar-border : transparent; }
     accessible-role: groupbox;
     accessible-label: @tr("Video controls");
 

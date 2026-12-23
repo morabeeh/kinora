@@ -226,6 +226,7 @@ impl GlOutput {
         // mpv's rendering; params end with INVALID and outlive the call.
         unsafe {
             let saved = SavedGlState::capture(&self.gl);
+            SavedGlState::reset_for_mpv(&self.gl);
             let code = with_loader(*loader, || {
                 ffi::mpv_render_context_render(self.context.raw(), params.as_mut_ptr())
             });
@@ -340,6 +341,17 @@ impl Drop for GlOutput {
     }
 }
 
+/// Reads `GL_COLOR_WRITEMASK`.
+///
+/// # Safety
+/// The GL context must be current.
+unsafe fn color_mask(gl: &glow::Context) -> [bool; 4] {
+    let mut mask = [1; 4];
+    // SAFETY: a state query on the current context into a 4-element buffer.
+    unsafe { gl.get_parameter_i32_slice(glow::COLOR_WRITEMASK, &mut mask) };
+    mask.map(|m| m != 0)
+}
+
 /// The GL state Slint's renderer relies on, saved before mpv renders and restored after.
 struct SavedGlState {
     viewport: [i32; 4],
@@ -350,9 +362,36 @@ struct SavedGlState {
     active_texture: i32,
     array_buffer: i32,
     vertex_array: i32,
-    blend: bool,
-    scissor: bool,
+    /// On/off state of each capability in [`CAPABILITIES`], in that order.
+    enabled: [bool; 5],
+    color_mask: [bool; 4],
+    /// Pixel-store state (`UNPACK_*`, `PACK_*`) and the unpack buffer: the UI renderer
+    /// changes these when it uploads images, and mpv's own texture uploads would read
+    /// them (hardening, Phase 4).
+    pixel_store: [i32; 8],
+    unpack_buffer: i32,
 }
+
+/// Capabilities saved and restored around mpv's rendering.
+const CAPABILITIES: [u32; 5] = [
+    glow::BLEND,
+    glow::SCISSOR_TEST,
+    glow::STENCIL_TEST,
+    glow::DEPTH_TEST,
+    glow::CULL_FACE,
+];
+
+/// The pixel-store parameters saved and reset around mpv's rendering, with mpv's defaults.
+const PIXEL_STORE: [(u32, i32); 8] = [
+    (glow::UNPACK_ALIGNMENT, 4),
+    (glow::UNPACK_ROW_LENGTH, 0),
+    (glow::UNPACK_SKIP_PIXELS, 0),
+    (glow::UNPACK_SKIP_ROWS, 0),
+    (glow::PACK_ALIGNMENT, 4),
+    (glow::PACK_ROW_LENGTH, 0),
+    (glow::PACK_SKIP_PIXELS, 0),
+    (glow::PACK_SKIP_ROWS, 0),
+];
 
 impl SavedGlState {
     /// # Safety
@@ -371,9 +410,32 @@ impl SavedGlState {
                 active_texture: gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
                 array_buffer: gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING),
                 vertex_array: gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING),
-                blend: gl.is_enabled(glow::BLEND),
-                scissor: gl.is_enabled(glow::SCISSOR_TEST),
+                enabled: CAPABILITIES.map(|cap| gl.is_enabled(cap)),
+                color_mask: color_mask(gl),
+                pixel_store: PIXEL_STORE.map(|(name, _)| gl.get_parameter_i32(name)),
+                unpack_buffer: gl.get_parameter_i32(glow::PIXEL_UNPACK_BUFFER_BINDING),
             }
+        }
+    }
+
+    /// Puts the context into the plain state mpv expects: the UI renderer (`FemtoVG`) may
+    /// leave stencil testing or a colour mask on from drawing paths and clips, which mpv's
+    /// renderer does not reset itself (hardening, Phase 4).
+    ///
+    /// # Safety
+    /// The GL context must be current.
+    unsafe fn reset_for_mpv(gl: &glow::Context) {
+        // SAFETY: plain state changes on the current context; `restore` undoes them.
+        unsafe {
+            gl.disable(glow::STENCIL_TEST);
+            gl.disable(glow::DEPTH_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.color_mask(true, true, true, true);
+            for (name, value) in PIXEL_STORE {
+                gl.pixel_store_i32(name, value);
+            }
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
         }
     }
 
@@ -404,10 +466,16 @@ impl SavedGlState {
                 name(self.array_buffer).map(glow::NativeBuffer),
             );
             gl.bind_vertex_array(name(self.vertex_array).map(glow::NativeVertexArray));
-            for (cap, on) in [
-                (glow::BLEND, self.blend),
-                (glow::SCISSOR_TEST, self.scissor),
-            ] {
+            let [red, green, blue, alpha] = self.color_mask;
+            gl.color_mask(red, green, blue, alpha);
+            for ((name, _), value) in PIXEL_STORE.iter().zip(self.pixel_store) {
+                gl.pixel_store_i32(*name, value);
+            }
+            gl.bind_buffer(
+                glow::PIXEL_UNPACK_BUFFER,
+                name(self.unpack_buffer).map(glow::NativeBuffer),
+            );
+            for (cap, on) in CAPABILITIES.into_iter().zip(self.enabled) {
                 if on {
                     gl.enable(cap);
                 } else {

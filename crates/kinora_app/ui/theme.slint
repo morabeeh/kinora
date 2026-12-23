@@ -55,9 +55,10 @@ export global Theme {
     out property <color> checker-a: #3a3a3a;
     out property <color> checker-b: #2e2e2e;
     out property <color> focus-ring: accent;
-    out property <color> shadow: flat ? transparent : (dark ? #00000066 : #00000029);
-    out property <length> shadow-blur: flat ? 0px : 16px;
-    out property <length> shadow-offset: flat ? 0px : 4px;
+    out property <bool> no-shadows: flat;
+    out property <color> shadow: no-shadows ? transparent : (dark ? #00000066 : #00000029);
+    out property <length> shadow-blur: no-shadows ? 0px : 16px;
+    out property <length> shadow-offset: no-shadows ? 0px : 4px;
     // Lite replaces shadows with a 1-px border (2 px in high contrast).
     out property <length> border-width: high-contrast ? 2px : 1px;
 

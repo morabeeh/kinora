@@ -82,7 +82,7 @@ export component TopBar inherits Rectangle {
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
-        background: Theme.flat || root.solid ? Theme.bar-border : transparent;
+        background: Theme.no-shadows || root.solid ? Theme.bar-border : transparent;
     }
 
     HorizontalLayout {
