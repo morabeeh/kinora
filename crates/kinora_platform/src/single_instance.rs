@@ -137,8 +137,6 @@ fn start_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
-    use std::time::Duration;
 
     #[test]
     fn creates_missing_private_runtime_folder() {
@@ -160,6 +158,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn second_launch_forwards_files_to_the_primary() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
         let base = std::env::temp_dir().join(format!("kinora-si-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let path = socket_path_in(&base.join("kinora")).unwrap();
