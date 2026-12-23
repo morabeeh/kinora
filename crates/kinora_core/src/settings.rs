@@ -44,6 +44,67 @@ pub enum TransparencyBackground {
     Light,
 }
 
+/// Colour theme (Settings → General).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeChoice {
+    /// Follow the OS light/dark setting (default, `UI_SPEC.md` D2).
+    #[default]
+    System,
+    /// Always light bars and panels (the canvas stays dark).
+    Light,
+    /// Always dark.
+    Dark,
+}
+
+/// Animations (Settings → Performance; `UI_SPEC.md` D15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnimationChoice {
+    /// Follow the OS "reduce motion" setting (default).
+    #[default]
+    System,
+    /// Always animate (except in Lite mode).
+    On,
+    /// Never animate.
+    Off,
+}
+
+impl AnimationChoice {
+    /// Whether to animate, given the OS preference (`None` = unknown) and Lite mode.
+    #[must_use]
+    pub fn animate(self, os_animations: Option<bool>, lite: bool) -> bool {
+        !lite
+            && match self {
+                Self::System => os_animations.unwrap_or(true),
+                Self::On => true,
+                Self::Off => false,
+            }
+    }
+}
+
+/// Slideshow (F5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct SlideshowSettings {
+    /// Seconds per photo (1–60).
+    pub interval_seconds: u32,
+    /// Random order.
+    pub shuffle: bool,
+    /// Videos play to the end before the slideshow moves on.
+    pub videos_to_end: bool,
+}
+
+impl Default for SlideshowSettings {
+    fn default() -> Self {
+        Self {
+            interval_seconds: 4,
+            shuffle: false,
+            videos_to_end: true,
+        }
+    }
+}
+
 /// Remembered window placement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WindowPlacement {
@@ -131,6 +192,14 @@ pub struct Settings {
     pub last_gpu_version: String,
     /// Video playback.
     pub video: VideoSettings,
+    /// Colour theme.
+    pub theme: ThemeChoice,
+    /// Animations.
+    pub animations: AnimationChoice,
+    /// Filmstrip shown (toggled with F, remembered).
+    pub filmstrip: bool,
+    /// Slideshow.
+    pub slideshow: SlideshowSettings,
 }
 
 impl Default for Settings {
@@ -151,6 +220,10 @@ impl Default for Settings {
             last_gpu: GpuStatus::Unknown,
             last_gpu_version: String::new(),
             video: VideoSettings::default(),
+            theme: ThemeChoice::System,
+            animations: AnimationChoice::System,
+            filmstrip: false,
+            slideshow: SlideshowSettings::default(),
         }
     }
 }

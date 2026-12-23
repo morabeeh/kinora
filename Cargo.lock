@@ -3100,6 +3100,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "serde",
+ "thiserror 2.0.21",
  "toml",
 ]
 
@@ -3136,6 +3137,7 @@ dependencies = [
  "sysinfo",
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@
 pub mod folder;
 pub mod fs;
 pub mod gl;
+pub mod desktop;
 pub mod hardware;
 pub mod paths;
 pub mod single_instance;
