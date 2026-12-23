@@ -23,6 +23,8 @@ use kinora_decode::viewport::Scaler;
 use kinora_decode::{DecodeError, Decoded, Request, RgbaImage};
 use slint::ComponentHandle as _;
 
+use crate::chrome;
+use crate::film::Film;
 use crate::frame;
 use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
@@ -125,6 +127,23 @@ pub struct Viewer {
     nav_started: Option<(Instant, bool)>,
     /// Video playback (Phase 3).
     video: Video,
+    /// Filmstrip thumbnails (Phase 4).
+    film: Film,
+    /// Bumped whenever the info panel's item changes (drops stale EXIF reads).
+    info_generation: u64,
+    /// Running slideshow, if any.
+    slideshow: Option<Slideshow>,
+    /// The OS animation preference (`None` until read, or unknown).
+    os_animations: Option<bool>,
+    /// The CPU renderer is in use (for the Performance card).
+    software_renderer: bool,
+}
+
+/// A running slideshow (F5).
+struct Slideshow {
+    timer: slint::Timer,
+    /// xorshift state for shuffle (no `rand` dependency needed for this).
+    seed: u64,
 }
 
 impl std::fmt::Debug for Viewer {
@@ -147,6 +166,17 @@ pub fn with_viewer(f: impl FnOnce(&mut Viewer) + 'static) {
     match viewer.try_borrow_mut() {
         Ok(mut v) => f(&mut v),
         Err(_) => slint::Timer::single_shot(Duration::ZERO, move || with_viewer(f)),
+    }
+}
+
+/// Runs `f` with the viewer only if it is free right now (no retry). For callers that need
+/// an answer, such as key handlers.
+pub fn with_viewer_now(f: impl FnOnce(&mut Viewer)) {
+    let viewer = VIEWER.with(|v| v.borrow().clone());
+    if let Some(viewer) = viewer
+        && let Ok(mut v) = viewer.try_borrow_mut()
+    {
+        f(&mut v);
     }
 }
 
@@ -192,6 +222,11 @@ pub fn install(
         },
     )?;
     window.global::<Theme>().set_lite(lite);
+    let film = Film::new(lite, if lite { 32 << 20 } else { 64 << 20 })?;
+    window.set_film_items(film.model());
+    window.set_shortcut_groups(chrome::shortcut_groups());
+    window.set_filmstrip_on(settings.filmstrip);
+    window.set_version(env!("CARGO_PKG_VERSION").into());
     let video = Video::new(
         window.as_weak(),
         settings.video.clone(),
@@ -224,12 +259,22 @@ pub fn install(
         scan_generation: 0,
         bench: options.bench_startup,
         nav_started: None,
+        film,
+        info_generation: 0,
+        slideshow: None,
+        os_animations: None,
+        software_renderer: options.software_renderer,
         settings,
         hardware,
         budgets,
         lite,
     };
     VIEWER.with(|v| *v.borrow_mut() = Some(Rc::new(RefCell::new(viewer))));
+    with_viewer(|v| {
+        v.apply_appearance();
+        v.push_settings_page();
+        v.push_state();
+    });
     Ok(())
 }
 
@@ -288,14 +333,31 @@ impl Viewer {
         }
     }
 
-    /// Physical window size and scale factor.
+    /// Physical size of the canvas the image is fitted into (the window minus the info
+    /// panel and the filmstrip), and the scale factor.
     fn window_size(&self) -> (Size, f64) {
         self.ui().map_or((Size::new(1280, 800), 1.0), |ui| {
             let size = ui.window().size();
+            let scale = f64::from(ui.window().scale_factor());
+            let px = |l: f32| geometry::to_px(f64::from(l) * scale);
             (
-                Size::new(size.width.max(1), size.height.max(1)),
-                f64::from(ui.window().scale_factor()),
+                Size::new(
+                    size.width.saturating_sub(px(ui.get_reserve_right())).max(1),
+                    size.height
+                        .saturating_sub(px(ui.get_reserve_bottom()))
+                        .max(1),
+                ),
+                scale,
             )
+        })
+    }
+
+    /// Physical size of the whole window (decode targets: they must not change when a
+    /// panel opens, or the image would be decoded again).
+    fn full_window_size(&self) -> Size {
+        self.ui().map_or(Size::new(1280, 800), |ui| {
+            let size = ui.window().size();
+            Size::new(size.width.max(1), size.height.max(1))
         })
     }
 
@@ -328,6 +390,7 @@ impl Viewer {
         let mut folder = FolderModel::single(item);
         folder.set_wrap(self.settings.wrap_around);
         self.folder = folder;
+        self.sync_film();
         self.show_current();
         self.scan_folder(kinora_platform::folder::parent_dir(&path), Some(path));
     }
@@ -390,6 +453,7 @@ impl Viewer {
                     }
                 }
                 self.folder = folder;
+                self.sync_film();
                 if was_empty {
                     self.show_current();
                 } else {
@@ -438,6 +502,10 @@ impl Viewer {
     /// Shows the folder's current item: from cache instantly, else a placeholder while the
     /// decode runs.
     fn show_current(&mut self) {
+        if let Some(index) = self.folder.current_index() {
+            self.film.navigated(index);
+        }
+        self.info_generation += 1;
         self.view = View::Fit;
         self.turns = QuarterTurns::None;
         self.animation = None;
@@ -454,6 +522,7 @@ impl Viewer {
             self.push_state();
             self.video.enter(&item.path);
             self.preload();
+            self.refresh_info();
             return;
         }
         self.video.leave();
@@ -478,6 +547,7 @@ impl Viewer {
         self.start_animation_if_any();
         self.preload();
         self.push_state();
+        self.refresh_info();
     }
 
     /// Queues the current item and its neighbours (direction-aware) on the decode pool.
@@ -532,7 +602,7 @@ impl Viewer {
         if !self.pending.insert(key.clone()) {
             return;
         }
-        let (window, _) = self.window_size();
+        let window = self.full_window_size();
         let max_bytes = self.budgets.max_full_decode_bytes;
         self.pool.submit(key, priority, move || {
             run_job(&path, kind, window, max_bytes)
@@ -572,10 +642,14 @@ impl Viewer {
                 if is_current
                     && (kind == JobKind::Full || !matches!(self.shown, Shown::Image { .. }))
                 {
+                    let first = !matches!(self.shown, Shown::Image { .. });
                     self.shown = Shown::Image { path, decoded };
                     self.rotated = None;
                     self.start_animation_if_any();
                     self.push_state();
+                    if first {
+                        self.refresh_info();
+                    }
                 }
             }
             JobOutput::Decoded(Err(error)) => {
@@ -910,21 +984,43 @@ impl Viewer {
         ui.set_file_name(name.into());
         ui.set_position(self.folder.position_label().unwrap_or_default().into());
         ui.set_can_navigate(self.folder.len() > 1);
+        ui.set_film_current(
+            self.folder
+                .current_index()
+                .and_then(|i| i32::try_from(i).ok())
+                .unwrap_or(0),
+        );
         ui.set_busy(!self.pending.is_empty() && matches!(self.shown, Shown::Loading { .. }));
         match self.shown.clone() {
             Shown::Nothing => {
                 ui.set_state(CanvasState::Empty);
                 ui.set_frame(slint::Image::default());
                 ui.set_zoom_label("".into());
+                ui.set_recent(chrome::recent_items(&self.settings));
             }
             Shown::Video { .. } => {
                 ui.set_state(CanvasState::Video);
                 ui.set_zoom_label("".into());
             }
-            Shown::Error { error, .. } => {
+            Shown::Error { error, path } => {
                 ui.set_state(CanvasState::Error);
-                ui.set_error_title("Can't open this file".into());
+                ui.set_error_title(chrome::tr("Can't open this file").into());
                 ui.set_error_message(error.user_message().into());
+                let size = self
+                    .folder
+                    .current()
+                    .filter(|i| i.size > 0)
+                    .map(|i| chrome::human_size(i.size));
+                let folder = path.parent().map(chrome::display_folder);
+                let detail: Vec<String> = [
+                    path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                    size,
+                    folder,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                ui.set_error_detail(detail.join(" · ").into());
                 ui.set_zoom_label("".into());
             }
             Shown::Loading {
@@ -982,6 +1078,11 @@ impl Viewer {
         }
         self.present(ui, &source, &scaled, decoded.has_alpha);
         ui.set_zoom_label(format!("{} %", geometry::to_px(plan.zoom * 100.0)).into());
+        // f64 → f32 for the UI: a 0..=1 slider position.
+        ui.set_zoom_fraction(kinora_core::video::fraction(
+            Some(geometry::zoom_to_slider(plan.zoom)),
+            Some(1.0),
+        ));
         if let Some((started, cached)) = self.nav_started.take() {
             tracing::debug!(target: "kinora_bench", us = started.elapsed().as_micros(), cached, "navigation → pixel");
         }
@@ -1057,6 +1158,378 @@ impl Viewer {
             }
             Err(err) => tracing::error!(%err, "viewport render failed"),
         }
+    }
+}
+
+/// Phase 4: chrome, panels, settings page, slideshow.
+impl Viewer {
+    /// The filmstrip thumbnails.
+    pub fn film_mut(&mut self) -> &mut Film {
+        &mut self.film
+    }
+
+    /// Hands the current folder list to the filmstrip.
+    fn sync_film(&mut self) {
+        let current = self.folder.current_index().unwrap_or(0);
+        self.film.set_items(self.folder.items(), current);
+        if let Some(ui) = self.ui() {
+            let scale = f64::from(ui.window().scale_factor());
+            self.film.set_thumb_px(geometry::to_px(72.0 * scale));
+            self.film.set_active(ui.get_filmstrip_on());
+        }
+    }
+
+    /// Filmstrip cell clicked.
+    pub fn film_select(&mut self, index: usize) {
+        if index < self.folder.len() {
+            self.navigate(Nav::To(index));
+        }
+    }
+
+    /// F: filmstrip on/off (remembered).
+    pub fn toggle_filmstrip(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let on = !ui.get_filmstrip_on();
+        ui.set_filmstrip_on(on);
+        self.settings.filmstrip = on;
+        self.sync_film();
+    }
+
+    /// I / Alt+Enter: info panel on/off.
+    pub fn toggle_info(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        ui.set_info_on(!ui.get_info_on());
+        self.refresh_info();
+    }
+
+    /// Fills the info panel for the current item (EXIF is read on a helper thread).
+    pub fn refresh_info(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        if !ui.get_info_on() {
+            return;
+        }
+        let Some(mut item) = self.folder.current().cloned() else {
+            ui.set_info_sections(slint::ModelRc::default());
+            ui.set_info_gps("".into());
+            return;
+        };
+        // The folder scan only reads names (cheap on slow disks); stat this one file.
+        if item.size == 0
+            && let Ok(meta) = std::fs::metadata(&item.path)
+        {
+            item.size = meta.len();
+            item.modified = meta.modified().ok();
+        }
+        if item.kind == MediaKind::Video {
+            let sections = chrome::video_info(&item, &self.video.facts());
+            ui.set_info_sections(slint::ModelRc::new(slint::VecModel::from(sections)));
+            ui.set_info_gps("".into());
+            return;
+        }
+        let decoded = match &self.shown {
+            Shown::Image { decoded, .. } => Some(Arc::clone(decoded)),
+            _ => None,
+        };
+        // Show what we know now; EXIF follows.
+        let (sections, _) = chrome::photo_info(
+            &item,
+            decoded.as_deref(),
+            &kinora_decode::ExifDetails::default(),
+        );
+        ui.set_info_sections(slint::ModelRc::new(slint::VecModel::from(sections)));
+        ui.set_info_gps("".into());
+        let generation = self.info_generation;
+        let path = item.path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("exif".into())
+            .spawn(move || {
+                // EXIF sits near the start of JPEG/TIFF/HEIF/PNG/WebP files.
+                let details = read_head(&path, 1024 * 1024)
+                    .map(|bytes| kinora_decode::read_exif_details(&bytes))
+                    .unwrap_or_default();
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_viewer(move |v| v.on_exif(generation, &details));
+                });
+            });
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "could not read EXIF");
+        }
+    }
+
+    fn on_exif(&mut self, generation: u64, details: &kinora_decode::ExifDetails) {
+        if generation != self.info_generation {
+            return;
+        }
+        let (Some(ui), Some(mut item)) = (self.ui(), self.folder.current().cloned()) else {
+            return;
+        };
+        if item.size == 0
+            && let Ok(meta) = std::fs::metadata(&item.path)
+        {
+            item.size = meta.len();
+            item.modified = meta.modified().ok();
+        }
+        let decoded = match &self.shown {
+            Shown::Image { decoded, .. } => Some(Arc::clone(decoded)),
+            _ => None,
+        };
+        let (sections, gps) = chrome::photo_info(&item, decoded.as_deref(), details);
+        ui.set_info_sections(slint::ModelRc::new(slint::VecModel::from(sections)));
+        ui.set_info_gps(gps.into());
+    }
+
+    /// Zoom slider moved (0..=1).
+    pub fn zoom_slider(&mut self, position: f64) {
+        self.zoom_to(geometry::slider_to_zoom(position), None);
+    }
+
+    // ----------------------------------------------------------------- appearance
+
+    /// The desktop's accessibility preferences arrived (read on a helper thread).
+    pub fn set_desktop_prefs(&mut self, prefs: kinora_platform::desktop::DesktopPrefs) {
+        tracing::info!(?prefs, "desktop preferences");
+        self.os_animations = prefs.animations;
+        if let Some(ui) = self.ui() {
+            ui.global::<Theme>().set_high_contrast(prefs.high_contrast);
+        }
+        self.apply_appearance();
+    }
+
+    /// Theme, Lite look and motion from the settings, tier and OS preference.
+    fn apply_appearance(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let theme = ui.global::<Theme>();
+        theme.set_mode(match self.settings.theme {
+            kinora_core::settings::ThemeChoice::System => 0,
+            kinora_core::settings::ThemeChoice::Light => 1,
+            kinora_core::settings::ThemeChoice::Dark => 2,
+        });
+        // A forced Lite setting applies to the look at once (budgets: next start).
+        let lite = match self.settings.lite_mode {
+            Some(on) => on || self.software_renderer,
+            None => self.lite,
+        };
+        theme.set_lite(lite);
+        self.film.set_lite(lite);
+        let animate = self.settings.animations.animate(self.os_animations, lite);
+        theme.set_reduce_motion(!animate);
+    }
+
+    // ----------------------------------------------------------------- settings page
+
+    /// Opens or closes the Settings page.
+    pub fn set_settings_open(&mut self, open: bool) {
+        let Some(ui) = self.ui() else { return };
+        if open {
+            self.stop_slideshow();
+            self.push_settings_page();
+        } else {
+            ui.set_restart_note("".into());
+        }
+        ui.set_settings_open(open);
+        ui.set_more_open(false);
+        if open && self.video.is_playing() {
+            let _ = self.video.command("play-pause");
+        }
+    }
+
+    fn push_settings_page(&self) {
+        let Some(ui) = self.ui() else { return };
+        ui.set_setting_rows(chrome::setting_rows(&self.settings_with_video()));
+        ui.set_performance(chrome::performance_card(
+            &self.hardware,
+            self.lite,
+            self.settings.lite_mode,
+            chrome::RenderFacts {
+                software_renderer: self.software_renderer,
+                video_backend: self.video.backend_label(),
+            },
+        ));
+        ui.set_diagnostics(self.diagnostics().into());
+    }
+
+    fn diagnostics(&self) -> String {
+        format!(
+            "Kinora {} · {} {} · tier {:?} · lite {} · renderer {} · GPU {:?} · video {} · cores {} · RAM {} MB",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            self.hardware.tier(),
+            self.lite,
+            if self.software_renderer {
+                "software"
+            } else {
+                crate::renderer::HARDWARE
+            },
+            self.hardware.gpu,
+            self.video.backend_label().unwrap_or("not started"),
+            self.hardware.cores(),
+            self.hardware.total_ram / 1_048_576,
+        )
+    }
+
+    /// A control on the Settings page changed.
+    pub fn setting_changed(&mut self, key: &str, value: &str) {
+        let mut settings = self.settings.clone();
+        settings.video = self.video.settings.clone();
+        match kinora_core::settings_ui::set(&mut settings, key, value) {
+            Ok(effect) => {
+                self.video.settings = settings.video.clone();
+                self.settings = settings;
+                crate::settings_store::save(&self.settings_with_video());
+                self.apply_effect(effect);
+            }
+            Err(err) => tracing::warn!(%err, "setting refused"),
+        }
+        self.push_settings_page();
+    }
+
+    fn settings_with_video(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        settings.video = self.video.settings.clone();
+        settings
+    }
+
+    fn apply_effect(&mut self, effect: kinora_core::settings_ui::Effect) {
+        if effect.resort {
+            let current = self.folder.current().map(|i| i.path.clone());
+            let items = self.folder.items().to_vec();
+            let mut folder = FolderModel::new(items, self.settings.sort, current.as_deref());
+            folder.set_wrap(self.settings.wrap_around);
+            self.folder = folder;
+            self.sync_film();
+        }
+        if effect.redraw {
+            self.push_state();
+        }
+        if effect.appearance {
+            self.apply_appearance();
+        }
+        if effect.restart
+            && let Some(ui) = self.ui()
+        {
+            ui.set_restart_note(chrome::tr("Restart Kinora to apply this change.").into());
+        }
+    }
+
+    /// Buttons on the Settings page.
+    pub fn settings_action(&mut self, action: &str) {
+        if action == "reset" {
+            let keep = Settings {
+                recent: std::mem::take(&mut self.settings.recent),
+                window: self.settings.window,
+                last_gpu: self.settings.last_gpu.clone(),
+                last_gpu_version: self.settings.last_gpu_version.clone(),
+                ..Settings::default()
+            };
+            self.settings = keep;
+            self.video.settings = self.settings.video.clone();
+            crate::settings_store::save(&self.settings);
+            self.apply_effect(kinora_core::settings_ui::Effect {
+                resort: true,
+                redraw: true,
+                appearance: true,
+                restart: true,
+            });
+            if let Some(ui) = self.ui() {
+                ui.set_filmstrip_on(false);
+            }
+            self.push_settings_page();
+        }
+    }
+
+    // ----------------------------------------------------------------- slideshow
+
+    /// F5: start or stop the slideshow.
+    pub fn toggle_slideshow(&mut self) -> bool {
+        if self.slideshow.is_some() {
+            self.stop_slideshow();
+            return false;
+        }
+        if self.folder.len() < 2 {
+            self.toast(chrome::tr("A slideshow needs more than one item"));
+            return false;
+        }
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x9E37_79B9_7F4A_7C15, |d| {
+                u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(1)
+            })
+            | 1;
+        let timer = slint::Timer::default();
+        let interval =
+            Duration::from_secs(u64::from(self.settings.slideshow.interval_seconds.max(1)));
+        timer.start(slint::TimerMode::Repeated, interval, || {
+            with_viewer(Viewer::slideshow_tick);
+        });
+        self.slideshow = Some(Slideshow { timer, seed });
+        if let Some(ui) = self.ui() {
+            ui.set_chrome_shown(false);
+        }
+        self.toast(chrome::tr("Slideshow · F5 or Esc to stop"));
+        true
+    }
+
+    /// Stops a running slideshow.
+    pub fn stop_slideshow(&mut self) {
+        if let Some(show) = self.slideshow.take() {
+            show.timer.stop();
+        }
+    }
+
+    fn slideshow_tick(&mut self) {
+        let wait_for_video = self.settings.slideshow.videos_to_end
+            && matches!(self.shown, Shown::Video { .. })
+            && !self.video.is_finished();
+        if wait_for_video {
+            return;
+        }
+        let len = self.folder.len();
+        let current = self.folder.current_index().unwrap_or(0);
+        let next = if self.settings.slideshow.shuffle {
+            let Some(show) = self.slideshow.as_mut() else {
+                return;
+            };
+            // xorshift64: plenty for picking the next photo.
+            show.seed ^= show.seed << 13;
+            show.seed ^= show.seed >> 7;
+            show.seed ^= show.seed << 17;
+            let pick =
+                usize::try_from(show.seed % u64::try_from(len.max(1)).unwrap_or(1)).unwrap_or(0);
+            if pick == current {
+                (pick + 1) % len.max(1)
+            } else {
+                pick
+            }
+        } else {
+            (current + 1) % len.max(1)
+        };
+        self.navigate(Nav::To(next));
+    }
+
+    // ----------------------------------------------------------------- Esc
+
+    /// Esc closes the innermost thing (`UI_SPEC.md` §4): menu → overlay → settings → panel →
+    /// slideshow → full screen. Returns `true` when something was closed.
+    pub fn escape(&mut self) -> bool {
+        let Some(ui) = self.ui() else { return false };
+        if ui.get_more_open() {
+            ui.set_more_open(false);
+        } else if ui.get_video_menu() != "" {
+            ui.set_video_menu("".into());
+        } else if ui.get_shortcuts_open() {
+            ui.set_shortcuts_open(false);
+        } else if ui.get_settings_open() {
+            self.set_settings_open(false);
+        } else if self.slideshow.is_some() {
+            self.stop_slideshow();
+            return false; // also leave full screen
+        } else if ui.get_info_on() {
+            ui.set_info_on(false);
+        } else {
+            return false;
+        }
+        true
     }
 }
 

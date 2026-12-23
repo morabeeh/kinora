@@ -1,67 +1,365 @@
+// Small reusable controls (UI_SPEC §2.1, §8). All are keyboard-focusable (Tab), show a
+// focus ring, and carry an accessible name. Rejected keys bubble up to the window's key
+// handler, so shortcuts keep working while a button has focus.
 import { Theme } from "theme.slint";
+import { Choice } from "types.slint";
 
-// A flat text button for the top bar. Icons (Fluent UI System Icons) arrive in Phase 4.
-export component BarButton inherits Rectangle {
+export { Choice }
+
+// The one tooltip of the window (drawn by AppWindow). Buttons write their text and
+// position here instead of each carrying its own tooltip element: Slint inlines every
+// component instance, so a per-button tooltip multiplied the generated code.
+export global Tip {
+    in-out property <string> pending;  // hovered button's text, shown after a delay
+    in-out property <string> text;     // the tooltip shown now
+    in-out property <length> x;      // centre of the owner, window coordinates
+    in-out property <length> top;    // owner's top edge
+    in-out property <length> bottom; // owner's bottom edge
+    in-out property <bool> above;
+}
+
+// 2-px accent ring drawn around a focused control.
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: Theme.radius-small;
+    in property <length> owner-width;
+    in property <length> owner-height;
+    x: -Theme.focus-width;
+    y: -Theme.focus-width;
+    width: root.owner-width + 2 * Theme.focus-width;
+    height: root.owner-height + 2 * Theme.focus-width;
+    border-radius: root.radius + Theme.focus-width;
+    border-width: root.shown ? Theme.focus-width : 0px;
+    border-color: Theme.focus-ring;
+}
+
+// The window's tooltip (see `Tip`).
+export component Tooltip inherits Rectangle {
     in property <string> text;
-    in property <string> tooltip;
-    in property <bool> enabled: true;
+    visible: root.text != "";
+    width: tip.preferred-width + 2 * Theme.space-2;
+    height: 26px;
+    background: Theme.toast-background;
+    border-radius: Theme.radius-small;
+    border-width: 1px;
+    border-color: Theme.bar-border;
+    tip := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// The base of every button: hover/pressed fill, focus, Enter/Space, accessibility.
+export component ButtonBase inherits FocusScope {
+    in property <string> label;          // accessible name (and tooltip)
+    in property <string> shortcut;       // e.g. "Ctrl+0", shown in the tooltip
+    in property <bool> checked;          // toggle state (Info, Filmstrip, Loop…)
+    in property <bool> checkable;
+    in property <bool> tooltip-above;
+    in property <bool> on-canvas;        // drawn straight on the dark canvas
+    in property <length> radius: Theme.radius-small;
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> pressed: touch.pressed;
     callback clicked();
 
-    accessible-role: button;
-    accessible-label: root.tooltip != "" ? root.tooltip : root.text;
-    accessible-action-default => { root.clicked(); }
-    min-width: 36px;
-    height: 32px;
-    border-radius: Theme.radius-small;
-    background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    min-width: Theme.button-width;
+    height: Theme.button-height;
     opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.shortcut;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
 
-    HorizontalLayout {
-        padding-left: Theme.space-2;
-        padding-right: Theme.space-2;
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.font-size;
-            vertical-alignment: center;
-            horizontal-alignment: center;
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
         }
+        reject
     }
 
+    Rectangle {
+        border-radius: root.radius;
+        background: touch.pressed ? Theme.button-pressed
+            : touch.has-hover ? Theme.button-hover
+            : root.checked ? Theme.toggle-on : transparent;
+    }
+    @children
+    FocusRing { shown: root.has-focus; radius: root.radius; owner-width: parent.width; owner-height: parent.height; }
     touch := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
     }
+    // Hover → hand our tooltip to the window's single tooltip timer (see `Tip`).
+    changed hovered => {
+        if (root.hovered && root.label != "") {
+            Tip.pending = root.shortcut == "" ? root.label : root.label + " (" + root.shortcut + ")";
+            Tip.x = root.absolute-position.x + root.width / 2;
+            Tip.top = root.absolute-position.y;
+            Tip.bottom = root.absolute-position.y + root.height;
+            Tip.above = root.tooltip-above;
+            Tip.text = "";
+        } else {
+            Tip.pending = "";
+            Tip.text = "";
+        }
+    }
 }
 
-// Large round previous/next button shown at the window edges on hover.
-export component EdgeArrow inherits Rectangle {
-    in property <string> glyph;
-    in property <string> label;
+// A square icon button (top bar, transport, panels).
+export component IconButton inherits ButtonBase {
+    in property <image> icon;
+    in property <length> icon-size: Theme.icon-size;
+    in property <string> text;            // optional text after the icon ("10", "1×", "Edit")
+    width: self.text == "" ? Theme.button-width : max(Theme.button-width, row.preferred-width);
+    row := HorizontalLayout {
+        padding-left: root.text == "" ? 0px : Theme.space-2;
+        padding-right: root.text == "" ? 0px : Theme.space-2;
+        spacing: Theme.space-1;
+        alignment: center;
+        Image {
+            source: root.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - self.height) / 2;
+            colorize: root.on-canvas ? Theme.canvas-text : Theme.text;
+            accessible-role: none;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.on-canvas ? Theme.canvas-text : Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// One button of a `ButtonRow`.
+export struct ToolButton {
+    icon: image,
+    text: string,        // optional text after the icon
+    label: string,       // accessible name and tooltip
+    shortcut: string,
+    command: string,     // sent back through `clicked`
+    checkable: bool,
+    checked: bool,
+    disabled: bool,
+}
+
+// A row of icon buttons drawn from a model. Slint generates the button code once per
+// row instead of once per button, which keeps the binary inside its size budget.
+export component ButtonRow inherits HorizontalLayout {
+    in property <[ToolButton]> buttons;
+    in property <bool> tooltip-above;
+    callback clicked(string);
+    spacing: Theme.space-1;
+    for b in root.buttons: IconButton {
+        icon: b.icon;
+        text: b.text;
+        label: b.label;
+        shortcut: b.shortcut;
+        checkable: b.checkable;
+        checked: b.checked;
+        enabled: !b.disabled;
+        tooltip-above: root.tooltip-above;
+        clicked => { root.clicked(b.command); }
+    }
+}
+
+// A text button; `primary` = accent fill (one per screen).
+export component TextButton inherits ButtonBase {
+    in property <string> text;
+    in property <bool> primary;
+    in property <image> icon;
+    in property <bool> has-icon;
+    width: max(64px, row.preferred-width);
+    Rectangle {
+        border-radius: root.radius;
+        background: root.primary ? (root.hovered ? Theme.accent-hover : Theme.accent) : transparent;
+        border-width: root.primary ? 0px : 1px;
+        border-color: Theme.bar-border;
+    }
+    row := HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        alignment: center;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: Theme.icon-size;
+            height: Theme.icon-size;
+            y: (parent.height - self.height) / 2;
+            colorize: root.primary ? Theme.on-accent : root.on-canvas ? Theme.canvas-text : Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.on-accent : root.on-canvas ? Theme.canvas-text : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Large previous/next button at the window edges (round normally, square in Lite).
+export component EdgeArrow inherits ButtonBase {
+    in property <image> icon;
     in property <bool> shown;
-    callback clicked();
+    width: Theme.edge-arrow-size;
+    height: Theme.edge-arrow-size;
+    radius: Theme.round ? self.height / 2 : 0px;
+    focus-on-click: false;
+    // Visible while hovered near the edge or focused with the keyboard.
+    opacity: root.shown || root.hovered || root.has-focus ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-fast; easing: ease-out; }
+    Rectangle {
+        z: -1;
+        border-radius: root.radius;
+        background: Theme.flat ? #2b2b2b : #202020c0;
+        border-width: Theme.flat ? Theme.border-width : 0px;
+        border-color: #5a5a5a;
+        drop-shadow-blur: Theme.shadow-blur;
+        drop-shadow-color: Theme.shadow;
+    }
+    Image {
+        source: root.icon;
+        width: Theme.icon-size-large;
+        height: Theme.icon-size-large;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.canvas-text;
+    }
+}
 
-    accessible-role: button;
+// An on/off switch (Settings).
+export component Toggle inherits FocusScope {
+    in-out property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 20px;
+    accessible-role: switch;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    width: 48px;
-    height: 48px;
-    border-radius: Theme.lite ? 0px : 24px;
-    background: touch.pressed ? #505050 : touch.has-hover ? #404040 : Theme.bar-background;
-    border-width: 1px;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.flip(); }
+    function flip() {
+        root.on = !root.on;
+        root.toggled(root.on);
+    }
+    key-pressed(event) => {
+        if (event.text == " " || event.text == Key.Return) {
+            root.flip();
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        border-radius: Theme.round ? self.height / 2 : Theme.radius-small;
+        background: root.on ? Theme.accent : transparent;
+        border-width: root.on ? 0px : 1px;
+        border-color: Theme.text-dim;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            y: 4px;
+            x: root.on ? parent.width - self.width - 4px : 4px;
+            animate x { duration: Theme.motion-fast; easing: ease-out; }
+            border-radius: Theme.round ? 6px : 2px;
+            background: root.on ? Theme.on-accent : Theme.text-dim;
+        }
+    }
+    FocusRing { shown: root.has-focus; radius: 10px; owner-width: parent.width; owner-height: parent.height; }
+    TouchArea { clicked => { root.focus(); root.flip(); } }
+}
+
+// A row of mutually exclusive choices (Settings). Each choice is focusable (Tab) and
+// picked with Enter/Space or a click.
+export component ChoiceRow inherits HorizontalLayout {
+    in property <[Choice]> choices;
+    in property <string> selected;
+    in property <string> label;
+    callback chosen(string);
+    height: 28px;
+    spacing: 0px;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-value: root.selected;
+    for c in root.choices: fs := FocusScope {
+        width: t.preferred-width + 2 * Theme.space-3;
+        accessible-role: radio-button;
+        accessible-label: c.label;
+        accessible-checkable: true;
+        accessible-checked: c.value == root.selected;
+        accessible-action-default => { root.chosen(c.value); }
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.chosen(c.value);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            background: c.value == root.selected ? Theme.toggle-on : ta.has-hover ? Theme.button-hover : transparent;
+            border-width: 1px;
+            border-color: c.value == root.selected ? Theme.accent : Theme.bar-border;
+        }
+        t := Text {
+            text: c.label;
+            color: c.value == root.selected ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        FocusRing { shown: fs.has-focus; radius: 0px; owner-width: parent.width; owner-height: parent.height; }
+        ta := TouchArea { clicked => { root.chosen(c.value); } }
+    }
+}
+
+// One row of a menu (More, Open with): icon, text, shortcut.
+export struct MenuEntry {
+    label: string,
+    command: string,
+    shortcut: string,
+    separator-before: bool,
+}
+
+export component MenuRow inherits ButtonBase {
+    in property <MenuEntry> entry;
+    in property <image> icon;
+    height: 36px;
+    min-width: 0px;
+    label: root.entry.label;
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-3;
+        Text {
+            text: root.entry.label;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: root.entry.shortcut;
+            color: Theme.text-dim;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A card with a shadow (Normal) or a border (Lite).
+export component Card inherits Rectangle {
+    background: Theme.card-background;
+    border-radius: Theme.radius;
+    border-width: Theme.flat ? Theme.border-width : 1px;
     border-color: Theme.bar-border;
-    opacity: root.shown || touch.has-hover ? 1.0 : 0.0;
-    animate opacity { duration: Theme.motion; easing: ease-out; }
-
-    Text {
-        text: root.glyph;
-        color: Theme.text;
-        font-size: 22px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TouchArea {
-        clicked => { root.clicked(); }
-    }
+    drop-shadow-blur: Theme.shadow-blur;
+    drop-shadow-offset-y: Theme.shadow-offset;
+    drop-shadow-color: Theme.shadow;
 }

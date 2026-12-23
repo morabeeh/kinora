@@ -1,0 +1,188 @@
+// The viewer's top bar (UI_SPEC §2.3, §3.2). Buttons that don't fit the width class move
+// into the ⋯ More menu, which the window draws (see app_window.slint).
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, FocusRing, ButtonRow, ToolButton } from "widgets.slint";
+
+// A small horizontal slider (zoom), 0..1. Keyboard: ←/→ when focused.
+export component MiniSlider inherits FocusScope {
+    in property <float> value;
+    in property <string> label;
+    in property <string> value-text;
+    callback changed-to(float);
+    width: 96px;
+    height: Theme.button-height;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value-text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-action-increment => { root.changed-to(min(1.0, root.value + 0.05)); }
+    accessible-action-decrement => { root.changed-to(max(0.0, root.value - 0.05)); }
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow) { root.changed-to(min(1.0, root.value + 0.05)); return accept; }
+        if (event.text == Key.LeftArrow) { root.changed-to(max(0.0, root.value - 0.05)); return accept; }
+        reject
+    }
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: Theme.round ? 2px : 0px;
+        background: Theme.seek-track;
+        Rectangle { x: 0; width: parent.width * root.value; background: Theme.accent; border-radius: parent.border-radius; }
+    }
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: Theme.round ? 6px : 2px;
+        x: (parent.width - self.width) * root.value;
+        y: (parent.height - self.height) / 2;
+        background: Theme.accent;
+    }
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { root.changed-to(clamp(self.mouse-x / root.width, 0, 1)); }
+        }
+        moved => { if (self.pressed) { root.changed-to(clamp(self.mouse-x / root.width, 0, 1)); } }
+    }
+}
+
+export component TopBar inherits Rectangle {
+    in property <string> file-name;
+    in property <string> position;
+    in property <string> zoom-label;
+    in property <float> zoom-fraction;
+    in property <bool> is-image;
+    in property <bool> has-item;
+    in property <bool> info-on;
+    in property <bool> filmstrip-on;
+    in property <bool> fullscreen;
+    in property <bool> solid;           // backend B: the bar sits next to the native video
+    in property <bool> more-open;
+    in property <string> hint;          // backend B: stutter hint / toast shown in the bar
+    in property <bool> hint-actions;    // the hint offers "Open with VLC"
+    callback command(string);
+    callback zoom-slider(float);
+
+    // Width classes (§2.2).
+    out property <bool> wide: root.width >= Theme.wide-min;
+    out property <bool> narrow: root.width < Theme.medium-min;
+
+    height: Theme.bar-height;
+    background: root.solid ? Theme.bar-solid : Theme.bar-background;
+    drop-shadow-blur: root.solid ? 0px : Theme.shadow-blur;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: groupbox;
+    accessible-label: @tr("Toolbar");
+
+    // Swallow clicks between buttons so they don't reach the canvas below.
+    TouchArea { }
+    // 1-px line at the bottom: the Lite replacement for the shadow.
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.flat || root.solid ? Theme.bar-border : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-2;
+        padding-top: (Theme.bar-height - Theme.button-height) / 2;
+        padding-bottom: (Theme.bar-height - Theme.button-height) / 2;
+        spacing: Theme.space-1;
+
+        // File name and counter (counter under the name when narrow).
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 80px;
+            alignment: center;
+            HorizontalLayout {
+                spacing: Theme.space-3;
+                Text {
+                    text: root.file-name == "" ? @tr("Kinora") : root.file-name;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: @tr("File name");
+                    accessible-value: root.file-name;
+                }
+                if !root.narrow && root.position != "": Text {
+                    text: root.position;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: @tr("Position in folder");
+                    accessible-value: root.position;
+                }
+            }
+            if root.narrow && root.position != "": Text {
+                text: root.position;
+                color: Theme.text-dim;
+                font-size: Theme.font-size-small;
+                accessible-label: @tr("Position in folder");
+            }
+        }
+
+        if root.hint != "": HorizontalLayout {
+            spacing: Theme.space-2;
+            Image { source: Icons.warning; width: Theme.icon-size; height: Theme.icon-size; y: (parent.height - self.height) / 2; colorize: Theme.warning; }
+            Text { text: root.hint; color: Theme.text; vertical-alignment: center; overflow: elide; max-width: 360px; }
+            if root.hint-actions: ButtonRow {
+                buttons: [
+                    { icon: Icons.open, text: @tr("Open with VLC"), label: @tr("Open with VLC"), command: "open-vlc" },
+                    { icon: Icons.dismiss, label: @tr("Dismiss"), command: "dismiss-hint" },
+                ];
+                clicked(c) => { root.command(c); }
+            }
+        }
+
+        // Zoom group (photos only).
+        if root.is-image: HorizontalLayout {
+            spacing: Theme.space-1;
+            ButtonRow {
+                buttons: [{ icon: Icons.zoom-out, label: @tr("Zoom out"), shortcut: "−", command: "zoom-out" }];
+                clicked(c) => { root.command(c); }
+            }
+            if root.wide: MiniSlider {
+                value: root.zoom-fraction;
+                label: @tr("Zoom");
+                value-text: root.zoom-label;
+                changed-to(f) => { root.zoom-slider(f); }
+            }
+            ButtonRow {
+                buttons: root.wide ? [
+                    { text: root.zoom-label, label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
+                    { icon: Icons.zoom-in, label: @tr("Zoom in"), shortcut: "+", command: "zoom-in" },
+                    { icon: Icons.arrow-rotate-clockwise, label: @tr("Rotate clockwise"), shortcut: "R", command: "rotate" },
+                    { icon: Icons.arrow-minimize, label: @tr("Fit to window"), shortcut: "Ctrl+0", command: "fit" },
+                ] : [
+                    { text: root.zoom-label, label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
+                    { icon: Icons.zoom-in, label: @tr("Zoom in"), shortcut: "+", command: "zoom-in" },
+                    { icon: Icons.arrow-minimize, label: @tr("Fit to window"), shortcut: "Ctrl+0", command: "fit" },
+                ];
+                clicked(c) => { root.command(c); }
+            }
+            Rectangle { width: Theme.space-2; }
+        }
+
+        ButtonRow {
+            property <ToolButton> info: {
+                icon: root.info-on ? Icons.info-filled : Icons.info, label: @tr("Info"), shortcut: "I",
+                command: "info", checkable: true, checked: root.info-on };
+            property <ToolButton> film: {
+                icon: root.filmstrip-on ? Icons.filmstrip-filled : Icons.filmstrip, label: @tr("Filmstrip"),
+                shortcut: "F", command: "filmstrip", checkable: true, checked: root.filmstrip-on };
+            property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More options"), command: "more", checked: root.more-open };
+            property <ToolButton> full: {
+                icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
+                label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
+            buttons: !root.has-item ? [self.more, self.full]
+                : root.wide ? [self.info, self.film, self.more, self.full]
+                : [self.info, self.more, self.full];
+            clicked(c) => { root.command(c); }
+        }
+    }
+}

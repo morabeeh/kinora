@@ -1,6 +1,6 @@
 # Kinora UI specification (Phase 4, step 1)
 
-Status: **draft, waiting for the owner's approval** (written 2026-12-23). No Phase 4 UI is built until this is approved. The decisions that need a yes or no are in §0.
+Status: **approved 2026-12-23** — the owner said to go ahead without waiting, so every recommendation **R** in §0 was taken (D1–D16). D17 (Windows default renderer) stays open until the owner's Windows check. Implemented in Phase 4; where the build differs from the first draft, §12 says how and why.
 
 Sources: `PROJECT_BRIEF.md` §5 (features), §6 (visual and UX design), §7.6 (Lite mode), §10 (budgets); `docs/HANDOFF-phase4.md` §3 (facts learned in Phases 2 and 3); ADR 0002 (video backends A/B/C) and ADR 0004 (renderer fallback and Lite mode).
 
@@ -741,3 +741,20 @@ The brief's "done when", turned into concrete checks (all scripted under Xvfb wh
 4. Settings → Performance shows the right tier for `--lite`, forced software GL, and the normal run.
 5. Budgets of §10 re-measured (first pixel, navigation, idle CPU ≈ 0 % with chrome shown and hidden) — the UI must not make them worse.
 6. Owner checks on real hardware (Mint PC with Intel iGPU, Windows 11): scaling, screen reader (Orca, NVDA), reduce-motion, backend B on Windows.
+
+---
+
+## 12. Implementation notes (Phase 4, 2026-12-23)
+
+Where the built UI differs from the draft above, and why:
+
+1. **Backend B never auto-hides the bars**, not even in full screen (the draft let Rust grow the native window). mpv's child window receives the mouse moves, so Slint would never see the move that should bring the chrome back. Under B the bars stay; everything else matches §3.5.
+2. **Click-to-hide in windowed mode:** after a click hides the chrome, it comes back when the pointer nears the top (bar + 40 px) or the bottom 160 px, on Tab, or on another click — not on every small move in the middle, which would undo the click at once. In full screen any move brings it back, and 2.5 s idle hides it.
+3. **Menus are drawn inside the window** (a card under ⋯, or the side slot under B), not as `PopupWindow`s: one code path for all backends, and the window's key handler keeps working.
+4. **Buttons for Phase 5/6 actions are hidden** (Delete, Edit, Open with, Copy, Rename…). The ⋯ menu shows Open…, Rotate counter-clockwise, Slideshow, Keyboard shortcuts and Settings, plus the overflow items of the width class.
+5. **One tooltip and one clipboard helper per window.** Slint inlines every component instance, so a tooltip element per button, or a `TextInput` per Copy button, multiplied the generated code (binary budget, `docs/perf.md` Phase 4). Toolbar and transport buttons are drawn from models (`ButtonRow`) for the same reason, and the Settings page is one row template filled from Rust (`chrome.rs`).
+6. **Settings controls are our own** (Toggle, ChoiceRow), not Slint's std-widgets: they follow the Lite rules and keep the binary small. Only `Palette` (the OS light/dark setting) is imported from std-widgets.
+7. **Filmstrip video cells** show a ▶ badge on a grey cell; poster frames need mpv and are v1.x.
+8. **Info panel:** the folder scan reads only names, so size and date are read for the one file shown. The colour profile name is not shown yet (decoders don't report it); planned with Phase 6's metadata work.
+9. **Reduce motion:** read from GSettings (`org.gnome.desktop.interface enable-animations`, then Cinnamon's key) and Windows `SPI_GETCLIENTAREAANIMATION`; high contrast from `SPI_GETHIGHCONTRAST` (Windows only). macOS: not read yet.
+10. **Translations:** all `.slint` strings use `@tr`; Rust strings go through `chrome::tr` (identity until a catalogue exists). Language follows the OS. See `docs/learning/19-translations.md`.

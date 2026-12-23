@@ -1,25 +1,67 @@
-// Design tokens. Never hard-code colours or sizes in components — add a token here.
-// Phase 4 expands this into the full light/dark/Lite theme from docs/design/UI_SPEC.md.
-// `lite` switches every effect to its software-renderer-safe variant (brief §6, §7.6).
+// Design tokens (docs/design/UI_SPEC.md §5). Never hard-code colours or sizes in
+// components — add a token here.
+//
+// Three switches, all set from Rust:
+// - `mode`: 0 = follow the OS, 1 = light, 2 = dark (Settings → General → Theme).
+// - `lite`: every effect uses its software-renderer-safe variant (brief §6, §7.6):
+//   solid fills instead of translucency, borders instead of shadows, square corners where
+//   a rounded shape would have to clip, no motion.
+// - `reduce-motion`: the OS (or the Animations setting) asked for no animations.
+import { Palette } from "std-widgets.slint";
 
 export global Theme {
+    in property <int> mode: 0;
     in property <bool> lite: false;
+    in property <bool> reduce-motion: false;
+    // High contrast (Windows only, detected in Rust): Lite fills, pure text, thicker borders.
+    in property <bool> high-contrast: false;
 
-    // Viewer canvas: photos look best on a dark background.
-    out property <color> canvas-background: #1c1c1c;
-    out property <color> text: #f2f2f2;
-    out property <color> text-dim: #b8b8b8;
-    out property <color> accent: #4cc2ff;
-    // Floating bars: translucent normally, solid in Lite mode (no blending cost, same look).
-    out property <color> bar-background: lite ? #2b2b2b : #202020d0;
-    out property <color> bar-border: #3a3a3a;
-    out property <color> button-hover: #ffffff1f;
-    out property <color> button-pressed: #ffffff33;
-    out property <color> card-background: #2b2b2b;
-    out property <color> toast-background: lite ? #3a3a3a : #3a3a3ae6;
-    out property <color> error: #ff99a4;
+    out property <bool> dark: mode == 0 ? Palette.color-scheme != ColorScheme.light : mode == 2;
+    out property <bool> flat: lite || high-contrast;
 
-    // 4-px spacing scale.
+    // --- colours ---
+    // The viewer canvas stays dark in both themes (photos look best on dark; spec D2).
+    out property <color> canvas: #1c1c1c;
+    out property <color> bar-background: dark
+        ? (flat ? #2b2b2b : #202020d1)
+        : (flat ? #f3f3f3 : #f9f9f9d9);
+    // Bars that sit next to the native video window (backend B) are always solid.
+    out property <color> bar-solid: dark ? #2b2b2b : #f3f3f3;
+    out property <color> bar-border: dark
+        ? (high-contrast ? #ffffff : flat ? #3d3d3d : #ffffff1a)
+        : (high-contrast ? #000000 : flat ? #d1d1d1 : #0000001a);
+    out property <color> panel-background: dark ? #272727 : #ffffff;
+    out property <color> card-background: dark ? #2d2d2d : #ffffff;
+    out property <color> menu-background: dark ? (flat ? #2c2c2c : #2c2c2cf5) : (flat ? #fcfcfc : #fcfcfcf5);
+    out property <color> text: dark ? (high-contrast ? #ffffff : #f2f2f2) : (high-contrast ? #000000 : #1a1a1a);
+    out property <color> text-dim: dark ? #b8b8b8 : #5c5c5c;
+    out property <color> text-disabled: dark ? #7a7a7a : #a0a0a0;
+    // Text drawn straight on the always-dark canvas (empty screen, error card title area).
+    out property <color> canvas-text: #f2f2f2;
+    out property <color> canvas-text-dim: #b8b8b8;
+    out property <color> accent: dark ? #4cc2ff : #005fb8;
+    out property <color> on-accent: dark ? #000000 : #ffffff;
+    out property <color> accent-hover: dark ? #47b1e8 : #1a6fc2;
+    out property <color> button-hover: dark ? (flat ? #3a3a3a : #ffffff14) : (flat ? #e8e8e8 : #0000000a);
+    out property <color> button-pressed: dark ? (flat ? #333333 : #ffffff0f) : (flat ? #e0e0e0 : #00000006);
+    out property <color> toggle-on: dark ? (flat ? #1f3a4a : #4cc2ff33) : (flat ? #d6e6f5 : #005fb826);
+    out property <color> toast-background: dark ? (flat ? #2d2d2d : #2d2d2df2) : (flat ? #ffffff : #fffffff2);
+    out property <color> scrim: flat ? #00000099 : (dark ? #00000066 : #0000004d);
+    out property <color> error: dark ? #ff99a4 : #c42b1c;
+    out property <color> canvas-error: #ff99a4;
+    out property <color> warning: dark ? #fce100 : #9d5d00;
+    out property <color> seek-track: dark ? (flat ? #5a5a5a : #ffffff30) : (flat ? #c4c4c4 : #00000030);
+    out property <color> seek-buffered: dark ? (flat ? #7a7a7a : #ffffff50) : (flat ? #a8a8a8 : #00000050);
+    out property <color> checker-a: #3a3a3a;
+    out property <color> checker-b: #2e2e2e;
+    out property <color> focus-ring: accent;
+    out property <color> shadow: flat ? transparent : (dark ? #00000066 : #00000029);
+    out property <length> shadow-blur: flat ? 0px : 16px;
+    out property <length> shadow-offset: flat ? 0px : 4px;
+    // Lite replaces shadows with a 1-px border (2 px in high contrast).
+    out property <length> border-width: high-contrast ? 2px : 1px;
+
+    // --- spacing (4-px scale) ---
     out property <length> space-1: 4px;
     out property <length> space-2: 8px;
     out property <length> space-3: 12px;
@@ -27,16 +69,46 @@ export global Theme {
     out property <length> space-6: 24px;
     out property <length> space-8: 32px;
 
+    // --- shape ---
     out property <length> radius: 8px;
     out property <length> radius-small: 4px;
-    out property <length> bar-height: 44px;
+    // Rounded shapes that clip content (thumbnails) are square in Lite (software renderer).
+    out property <length> radius-clip: lite ? 0px : 8px;
+    // Round controls (edge arrows, seek thumb) become squares with a border in Lite.
+    out property <bool> round: !lite;
+
+    // --- sizes ---
+    out property <length> bar-height: 48px;
+    out property <length> button-height: 32px;
+    out property <length> button-width: 36px;
+    out property <length> icon-size: 20px;
+    out property <length> icon-size-large: 24px;
+    out property <length> icon-size-small: 16px;
+    out property <length> edge-arrow-size: 48px;
+    out property <length> filmstrip-height: 96px;
+    out property <length> thumb-size: 72px;
+    out property <length> panel-width: 320px;
+    out property <length> toast-height: 40px;
+    out property <length> focus-width: 2px;
+
+    // --- type (system UI font, nothing bundled) ---
     out property <length> font-size: 14px;
+    out property <length> font-size-small: 12px;
     out property <length> font-size-title: 18px;
+    out property <length> font-size-display: 24px;
+    out property <int> font-weight-strong: 600;
 
-    // Motion: 150 ms ease-out normally, instant in Lite mode.
-    out property <duration> motion: lite ? 0ms : 150ms;
+    // --- motion (§7): all 0 in Lite mode or with reduced motion ---
+    out property <bool> animate: !lite && !reduce-motion;
+    out property <duration> motion-fast: animate ? 120ms : 0ms;
+    out property <duration> motion: animate ? 150ms : 0ms;
+    out property <duration> motion-slow: animate ? 200ms : 0ms;
 
-    // Smallest window we design for: old 1366×768 laptops.
+    // --- width classes (§2.2), in logical px ---
+    out property <length> wide-min: 1100px;
+    out property <length> medium-min: 800px;
+
+    // Smallest window we design for.
     out property <length> min-window-width: 640px;
     out property <length> min-window-height: 400px;
 }

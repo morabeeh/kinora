@@ -1,0 +1,181 @@
+// Screens and overlays drawn over the canvas (UI_SPEC §3.1, §3.6, §3.11, §3.12).
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, TextButton, Card } from "widgets.slint";
+import { RecentItem, ShortcutGroup } from "types.slint";
+
+// Empty start screen with recent files.
+export component EmptyScreen inherits Rectangle {
+    in property <[RecentItem]> recent;
+    callback open();
+    callback open-recent(string);
+    accessible-role: groupbox;
+    accessible-label: @tr("Start");
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-4;
+        HorizontalLayout {
+            alignment: center;
+            Image { source: Icons.image; width: 64px; height: 64px; colorize: Theme.canvas-text-dim; accessible-role: none; }
+        }
+        Text {
+            text: @tr("Open a photo or video");
+            color: Theme.canvas-text;
+            font-size: Theme.font-size-display;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            open-button := TextButton {
+                primary: true;
+                has-icon: true;
+                icon: Icons.folder-open;
+                text: @tr("Open…");
+                label: @tr("Open a file");
+                shortcut: "Ctrl+O";
+                clicked => { root.open(); }
+            }
+        }
+        Text {
+            text: @tr("or drop a file onto this window");
+            color: Theme.canvas-text-dim;
+            horizontal-alignment: center;
+        }
+        if root.recent.length > 0: HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: min(480px, root.width - 2 * Theme.space-8);
+                spacing: 2px;
+                padding-top: Theme.space-4;
+                Text { text: @tr("Recent"); color: Theme.canvas-text-dim; font-size: Theme.font-size-small; font-weight: Theme.font-weight-strong; }
+                for item in root.recent: TextButton {
+                    on-canvas: true;
+                    has-icon: true;
+                    icon: item.video ? Icons.video : Icons.image;
+                    text: item.name + "   " + item.folder;
+                    label: item.name;
+                    width: parent.width;
+                    clicked => { root.open-recent(item.path); }
+                }
+            }
+        }
+        Text {
+            text: @tr("Press ? for keyboard shortcuts");
+            color: Theme.canvas-text-dim;
+            font-size: Theme.font-size-small;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Error / unsupported card: the app never crashes on a bad file.
+export component ErrorCard inherits Card {
+    in property <string> title;
+    in property <string> message;
+    in property <string> detail;
+    width: 480px;
+    height: card-layout.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    accessible-description: root.message;
+    card-layout := VerticalLayout {
+        padding: Theme.space-6;
+        spacing: Theme.space-3;
+        HorizontalLayout {
+            spacing: Theme.space-3;
+            Image { source: Icons.image-off; width: Theme.icon-size-large; height: Theme.icon-size-large; colorize: Theme.error; }
+            Text {
+                text: root.title;
+                color: Theme.error;
+                font-size: Theme.font-size-title;
+                font-weight: Theme.font-weight-strong;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+        Text { text: root.message; color: Theme.text; wrap: word-wrap; }
+        Text { text: root.detail; color: Theme.text-dim; wrap: word-wrap; }
+    }
+}
+
+// Keyboard shortcuts overlay (? / F1). Generated from Rust's shortcut table.
+export component ShortcutsOverlay inherits Rectangle {
+    in property <[ShortcutGroup]> groups;
+    callback close();
+    background: Theme.scrim;
+    accessible-role: groupbox;
+    accessible-label: @tr("Keyboard shortcuts");
+    // Clicks outside the card close it.
+    TouchArea { clicked => { root.close(); } }
+    property <int> columns: root.width >= 1000px ? 3 : root.width >= 700px ? 2 : 1;
+    property <length> card-width: min(960px, root.width - 2 * Theme.space-8);
+    property <length> column-width: (root.card-width - 2 * Theme.space-6 - (root.columns - 1) * Theme.space-6) / root.columns;
+    Card {
+        width: root.card-width;
+        height: min(root.height - 2 * Theme.space-8, body.preferred-height + Theme.bar-height);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        TouchArea { }  // swallow clicks on the card itself
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: Theme.space-6;
+                padding-right: Theme.space-2;
+                height: Theme.bar-height;
+                Text { text: @tr("Keyboard shortcuts"); color: Theme.text; font-size: Theme.font-size-title; font-weight: Theme.font-weight-strong; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.dismiss; label: @tr("Close"); shortcut: "Esc"; clicked => { root.close(); } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: body.preferred-height;
+                body := HorizontalLayout {
+                    width: root.card-width;
+                    padding-left: Theme.space-6;
+                    padding-right: Theme.space-6;
+                    padding-bottom: Theme.space-6;
+                    spacing: Theme.space-6;
+                    for column in root.columns: VerticalLayout {
+                        alignment: start;
+                        spacing: 0px;
+                        width: root.column-width;
+                        for group[g] in root.groups: VerticalLayout {
+                            visible: Math.mod(g, root.columns) == column;
+                            height: Math.mod(g, root.columns) == column ? self.preferred-height : 0px;
+                            spacing: 2px;
+                            padding-bottom: Math.mod(g, root.columns) == column ? Theme.space-4 : 0px;
+                            Text { text: group.title; color: Theme.accent; font-weight: Theme.font-weight-strong; }
+                            for row in group.rows: HorizontalLayout {
+                                spacing: Theme.space-3;
+                                Text { text: row.keys; color: Theme.text; width: 110px; font-weight: Theme.font-weight-strong; wrap: word-wrap; }
+                                Text { text: row.action; color: Theme.text-dim; wrap: word-wrap; horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A short message at the bottom ("End of folder", "Slideshow…"), announced politely.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    width: min(480px, label.preferred-width + 2 * Theme.space-4);
+    height: Theme.toast-height;
+    background: Theme.toast-background;
+    border-radius: Theme.radius;
+    border-width: Theme.flat ? Theme.border-width : 0px;
+    border-color: Theme.bar-border;
+    drop-shadow-blur: Theme.shadow-blur;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: polite;
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}

@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { BarButton } from "widgets.slint";
+import { IconButton, ButtonRow, ToolButton } from "widgets.slint";
+import { Icons } from "icons.slint";
 
 // One entry of a track or speed menu. `command` is sent back to Rust as-is.
 export struct MenuItem {
@@ -40,9 +41,10 @@ component SeekBar inherits Rectangle {
     callback seek(float);           // fraction 0..1
     callback hover(float);          // fraction under the pointer (for hover-label)
     height: 20px;
+    in property <string> value-text;  // "0:42 of 3:15"
     accessible-role: slider;
     accessible-label: @tr("Seek");
-    accessible-value: round(root.progress * 100) + " %";
+    accessible-value: root.value-text;
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
     accessible-action-increment => { root.seek(min(1.0, root.progress + 0.05)); }
@@ -52,8 +54,8 @@ component SeekBar inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: touch.has-hover || touch.pressed ? 6px : 4px;
         border-radius: Theme.lite ? 0px : 3px;
-        background: #ffffff30;
-        Rectangle { x: 0; width: parent.width * root.buffered; background: #ffffff50; border-radius: parent.border-radius; }
+        background: Theme.seek-track;
+        Rectangle { x: 0; width: parent.width * root.buffered; background: Theme.seek-buffered; border-radius: parent.border-radius; }
         Rectangle { x: 0; width: parent.width * root.progress; background: Theme.accent; border-radius: parent.border-radius; }
     }
     Rectangle {
@@ -103,7 +105,7 @@ component VolumeSlider inherits Rectangle {
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: 4px;
-        background: #ffffff30;
+        background: Theme.seek-track;
         border-radius: Theme.lite ? 0px : 2px;
         Rectangle { x: 0; width: parent.width * root.value; background: Theme.text; border-radius: parent.border-radius; }
     }
@@ -133,19 +135,33 @@ export component TransportBar inherits Rectangle {
     in property <[MenuItem]> audio-items;
     in property <[MenuItem]> subtitle-items;
     in property <[MenuItem]> speed-items;
+    in property <bool> fullscreen;
+    in property <bool> solid;          // backend B: below the video, not over it
+    in property <string> seek-text;    // accessible value of the seek bar
     callback command(string);
     callback seek(float);
     callback hover(float);
     callback set-volume(float);
-    // Which inline menu is open: "", "speed", "audio" or "subtitles".
+    function toggle-menu(c: string) {
+        let name = c == "menu:speed" ? "speed" : c == "menu:subtitles" ? "subtitles" : c == "menu:audio" ? "audio" : "more";
+        root.open-menu = root.open-menu == name ? "" : name;
+    }
+    // Which inline menu is open: "", "speed", "audio", "subtitles" or "more".
     in-out property <string> open-menu;
-    out property <length> wanted-height: root.open-menu == "" ? 84px : 124px;
+    out property <length> wanted-height: root.open-menu == "" ? 88px : 128px;
+    property <bool> wide: root.width >= Theme.wide-min;
+    property <bool> narrow: root.width < Theme.medium-min;
 
     height: root.wanted-height;
-    background: Theme.bar-background;
+    background: root.solid ? Theme.bar-solid : Theme.bar-background;
+    drop-shadow-blur: root.solid ? 0px : Theme.shadow-blur;
+    drop-shadow-color: Theme.shadow;
+    Rectangle { height: 1px; y: 0; background: Theme.flat || root.solid ? Theme.bar-border : transparent; }
     accessible-role: groupbox;
     accessible-label: @tr("Video controls");
 
+    // Swallow clicks between buttons so they don't reach the canvas below.
+    TouchArea { }
     VerticalLayout {
         padding-left: Theme.space-3;
         padding-right: Theme.space-3;
@@ -156,16 +172,27 @@ export component TransportBar inherits Rectangle {
             spacing: Theme.space-2;
             alignment: end;
             Text {
-                text: root.open-menu == "speed" ? @tr("Speed:") : root.open-menu == "audio" ? @tr("Audio track:") : @tr("Subtitles:");
+                text: root.open-menu == "speed" ? @tr("Speed:") : root.open-menu == "audio" ? @tr("Audio track:") : root.open-menu == "more" ? "" : @tr("Subtitles:");
                 color: Theme.text-dim;
                 vertical-alignment: center;
             }
-            for item in (root.open-menu == "speed" ? root.speed-items : root.open-menu == "audio" ? root.audio-items : root.subtitle-items): Chip {
+            if root.open-menu == "more": HorizontalLayout {
+                spacing: Theme.space-2;
+                Chip { y: 6px; item: { label: @tr("Speed") + " " + root.speed-label, command: "menu:speed", selected: false }; chosen(c) => { root.open-menu = "speed"; } }
+                Chip { y: 6px; item: { label: root.looping ? @tr("Loop: on") : @tr("Loop: off"), command: "loop", selected: root.looping }; chosen(c) => { root.command(c); } }
+                if root.narrow: Chip { y: 6px; item: { label: @tr("Subtitles"), command: "", selected: false }; chosen(c) => { root.open-menu = "subtitles"; } }
+                if root.narrow: Chip { y: 6px; item: { label: @tr("Audio track"), command: "", selected: false }; chosen(c) => { root.open-menu = "audio"; } }
+                if root.narrow: Chip { y: 6px; item: { label: @tr("Save frame"), command: "screenshot", selected: false }; chosen(c) => { root.open-menu = ""; root.command(c); } }
+            }
+            if root.open-menu != "more": HorizontalLayout {
+              spacing: Theme.space-2;
+              for item in (root.open-menu == "speed" ? root.speed-items : root.open-menu == "audio" ? root.audio-items : root.subtitle-items): Chip {
                 y: 6px;
                 item: item;
                 chosen(c) => { root.open-menu = ""; root.command(c); }
+              }
             }
-            BarButton { text: "✕"; tooltip: @tr("Close menu"); clicked => { root.open-menu = ""; } }
+            IconButton { icon: Icons.dismiss; label: @tr("Close menu"); clicked => { root.open-menu = ""; } }
         }
         HorizontalLayout {
             spacing: Theme.space-3;
@@ -175,6 +202,7 @@ export component TransportBar inherits Rectangle {
                 progress: root.progress;
                 buffered: root.buffered;
                 hover-label: root.hover-label;
+                value-text: root.seek-text;
                 seek(f) => { root.seek(f); }
                 hover(f) => { root.hover(f); }
             }
@@ -183,24 +211,51 @@ export component TransportBar inherits Rectangle {
         HorizontalLayout {
             spacing: Theme.space-1;
             alignment: space-between;
-            HorizontalLayout {
-                spacing: Theme.space-1;
-                BarButton { text: "⏮"; tooltip: @tr("Previous item"); enabled: root.can-navigate; clicked => { root.command("previous"); } }
-                BarButton { text: "↺ " + root.skip-seconds; tooltip: @tr("Back {} seconds (J)", root.skip-seconds); clicked => { root.command("skip-back"); } }
-                BarButton { text: root.playing ? "⏸" : "▶"; tooltip: root.playing ? @tr("Pause (Space)") : @tr("Play (Space)"); min-width: 48px; clicked => { root.command("play-pause"); } }
-                BarButton { text: root.skip-seconds + " ↻"; tooltip: @tr("Forward {} seconds (L)", root.skip-seconds); clicked => { root.command("skip-forward"); } }
-                BarButton { text: "⏭"; tooltip: @tr("Next item"); enabled: root.can-navigate; clicked => { root.command("next"); } }
+            ButtonRow {
+                tooltip-above: true;
+                buttons: [
+                    { icon: Icons.previous, label: @tr("Previous item"), command: "previous", disabled: !root.can-navigate },
+                    { icon: root.skip-seconds == 10 ? Icons.skip-back-10 : Icons.arrow-rotate-counterclockwise,
+                      text: root.skip-seconds == 10 ? "" : root.skip-seconds, label: @tr("Back {} seconds", root.skip-seconds), shortcut: "J", command: "skip-back" },
+                    { icon: root.playing ? Icons.pause-filled : Icons.play-filled, label: root.playing ? @tr("Pause") : @tr("Play"), shortcut: "Space", command: "play-pause" },
+                    { icon: root.skip-seconds == 10 ? Icons.skip-forward-10 : Icons.arrow-rotate-clockwise,
+                      text: root.skip-seconds == 10 ? "" : root.skip-seconds, label: @tr("Forward {} seconds", root.skip-seconds), shortcut: "L", command: "skip-forward" },
+                    { icon: Icons.next, label: @tr("Next item"), command: "next", disabled: !root.can-navigate },
+                ];
+                clicked(c) => { root.command(c); }
             }
             HorizontalLayout {
                 spacing: Theme.space-1;
-                BarButton { text: root.muted || root.volume == 0 ? "🔇" : "🔊"; tooltip: root.muted ? @tr("Unmute (M)") : @tr("Mute (M)"); clicked => { root.command("mute"); } }
-                VolumeSlider { y: 6px; value: root.muted ? 0 : root.volume; changed-to(v) => { root.set-volume(v); } }
-                BarButton { text: root.speed-label; tooltip: @tr("Playback speed"); min-width: 52px; clicked => { root.open-menu = root.open-menu == "speed" ? "" : "speed"; } }
-                BarButton { text: root.looping ? "🔁 " + @tr("Loop on") : "🔁"; tooltip: @tr("Loop this video"); clicked => { root.command("loop"); } }
-                BarButton { text: @tr("Audio"); tooltip: @tr("Audio track"); enabled: root.audio-items.length > 1; clicked => { root.open-menu = root.open-menu == "audio" ? "" : "audio"; } }
-                BarButton { text: @tr("Subtitles"); tooltip: @tr("Subtitle track"); enabled: root.subtitle-items.length > 1; clicked => { root.open-menu = root.open-menu == "subtitles" ? "" : "subtitles"; } }
-                BarButton { text: "📷"; tooltip: @tr("Save current frame as image"); clicked => { root.command("screenshot"); } }
-                BarButton { text: "⛶"; tooltip: @tr("Full screen (F11)"); clicked => { root.command("fullscreen"); } }
+                property <ToolButton> mute: { icon: root.muted || root.volume == 0 ? Icons.speaker-mute : Icons.speaker-2,
+                    label: root.muted ? @tr("Unmute") : @tr("Mute"), shortcut: "M", command: "mute", checkable: true, checked: root.muted };
+                property <ToolButton> speed: { icon: Icons.top-speed, text: root.speed-label, label: @tr("Playback speed"), shortcut: "[ ]", command: "menu:speed" };
+                property <ToolButton> loop: { icon: root.looping ? Icons.arrow-repeat-all-filled : Icons.arrow-repeat-all-off,
+                    label: @tr("Loop this video"), command: "loop", checkable: true, checked: root.looping };
+                property <ToolButton> subs: { icon: Icons.closed-caption, label: @tr("Subtitles"), shortcut: "V", command: "menu:subtitles", disabled: root.subtitle-items.length <= 1 };
+                property <ToolButton> audio: { icon: Icons.music-note-2, label: @tr("Audio track"), shortcut: "A", command: "menu:audio", disabled: root.audio-items.length <= 1 };
+                property <ToolButton> frame: { icon: Icons.camera, label: @tr("Save current frame as image"), shortcut: "S", command: "screenshot" };
+                property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More playback options"), command: "menu:more" };
+                property <ToolButton> full: { icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
+                    label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
+                ButtonRow {
+                    tooltip-above: true;
+                    buttons: [parent.mute];
+                    clicked(c) => { root.command(c); }
+                }
+                if !root.narrow: VolumeSlider { y: 6px; value: root.muted ? 0 : root.volume; changed-to(v) => { root.set-volume(v); } }
+                ButtonRow {
+                    tooltip-above: true;
+                    buttons: root.wide ? [parent.speed, parent.loop, parent.subs, parent.audio, parent.frame, parent.full]
+                        : !root.narrow ? [parent.subs, parent.audio, parent.frame, parent.more, parent.full]
+                        : [parent.more, parent.full];
+                    clicked(c) => {
+                        if (c == "menu:speed" || c == "menu:subtitles" || c == "menu:audio" || c == "menu:more") {
+                            root.toggle-menu(c);
+                        } else {
+                            root.command(c);
+                        }
+                    }
+                }
             }
         }
     }

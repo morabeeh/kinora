@@ -25,7 +25,7 @@ pub mod viewport;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub use error::DecodeError;
-pub use exif_info::{ExifSummary, read_exif_summary};
+pub use exif_info::{ExifDetails, ExifSummary, format_gps, read_exif_details, read_exif_summary};
 pub use pixels::{Orientation, RgbaImage};
 pub use sniff::{Format, sniff};
 

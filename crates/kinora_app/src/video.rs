@@ -171,6 +171,8 @@ pub struct Video {
     generation: u64,
     /// Waits for the native window (B) or the GL context (A) before the first load.
     parent_retries: u32,
+    /// Last `sub-margin-y` sent to mpv (`UI_SPEC.md` D5), to avoid repeating it.
+    sub_margin: Option<i64>,
 }
 
 impl std::fmt::Debug for Video {
@@ -237,6 +239,45 @@ impl Video {
             cores: ui.cores,
             generation: 0,
             parent_retries: 0,
+            sub_margin: None,
+        }
+    }
+
+    /// The running backend's name, for diagnostics and Settings → Performance.
+    #[must_use]
+    pub fn backend_label(&self) -> Option<&'static str> {
+        self.active.as_ref().map(|a| a.backend.label())
+    }
+
+    /// A video is playing (not paused, not at the end).
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.active.is_some() && !self.playback.paused && !self.playback.eof
+    }
+
+    /// The current video reached its end (and doesn't loop).
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.playback.eof && !self.playback.looping
+    }
+
+    /// What mpv knows about the current file, for the info panel.
+    #[must_use]
+    pub fn facts(&self) -> crate::chrome::VideoFacts {
+        let Some(player) = self.player() else {
+            return crate::chrome::VideoFacts::default();
+        };
+        crate::chrome::VideoFacts {
+            container: player.get_string("file-format"),
+            video_codec: player.get_string("video-codec"),
+            size: self.playback.width.zip(self.playback.height),
+            fps: player.get_f64("container-fps"),
+            audio_codec: player.get_string("audio-codec"),
+            channels: player.get_string("audio-params/hr-channels"),
+            duration: self.playback.duration,
+            bitrate: player
+                .get_f64("video-bitrate")
+                .map(|v| v + player.get_f64("audio-bitrate").unwrap_or(0.0)),
         }
     }
 
@@ -731,7 +772,12 @@ impl Video {
         self.layout();
     }
 
-    /// Places the video for the current window size (call on resize too).
+    /// Places the video for the current window size and chrome (call on resize too).
+    ///
+    /// - A/C: fitted into the window minus the info panel and filmstrip; the transport bar
+    ///   floats over it and mpv lifts the subtitles while it is shown (`UI_SPEC.md` D4, D5).
+    /// - B: the native window goes between the top bar and the transport bar, and is
+    ///   hidden while the Settings page or an overlay covers it (D9).
     pub fn layout(&mut self) {
         let Some(ui) = self.window.upgrade() else {
             return;
@@ -741,14 +787,16 @@ impl Video {
         };
         let scale = f64::from(ui.window().scale_factor());
         let size = ui.window().size();
-        let (win_w, win_h) = (size.width, size.height);
         let px = |l: f32| kinora_core::geometry::to_px(f64::from(l) * scale);
+        let win_w = size.width.saturating_sub(px(ui.get_reserve_right()));
+        let win_h = size.height;
+        let bottom_reserve = px(ui.get_reserve_bottom());
         let overlay = active.backend.overlays();
         ui.set_video_overlay(overlay);
         if let Output::Window(child) = &mut active.output {
             let top = px(ui.get_top_bar_height());
-            let bottom = px(ui.get_transport_height());
-            let visible = ACTIVE.get() && self.ready;
+            let bottom = px(ui.get_transport_height()) + bottom_reserve;
+            let visible = ACTIVE.get() && self.ready && !ui.get_video_hidden();
             let area = Area {
                 x: 0,
                 y: i32::try_from(top).unwrap_or(0),
@@ -775,9 +823,9 @@ impl Video {
         if video.0 == 0 || video.1 == 0 {
             return;
         }
-        // Fit above the transport bar (it doesn't auto-hide yet, and would cover the
-        // subtitles); small videos are enlarged like "fit" for photos.
-        let area_h = win_h.saturating_sub(px(ui.get_transport_height()));
+        // Fit into the whole canvas (the chrome overlays it and auto-hides); small videos
+        // are enlarged like "fit" for photos.
+        let area_h = win_h.saturating_sub(bottom_reserve);
         let zoom =
             (f64::from(win_w) / f64::from(video.0)).min(f64::from(area_h) / f64::from(video.1));
         let fitted = (
@@ -785,11 +833,21 @@ impl Video {
             kinora_core::geometry::to_px(f64::from(video.1) * zoom).max(1),
         );
         let x = i32::try_from((win_w.saturating_sub(fitted.0)) / 2).unwrap_or(0);
-        let y = i32::try_from((area_h.saturating_sub(fitted.1)) / 2).unwrap_or(0);
+        let y_px = (area_h.saturating_sub(fitted.1)) / 2;
+        let y = i32::try_from(y_px).unwrap_or(0);
         ui.set_video_x(x);
         ui.set_video_y(y);
         ui.set_video_width(i32::try_from(fitted.0).unwrap_or(0));
         ui.set_video_height(i32::try_from(fitted.1).unwrap_or(0));
+        // Subtitles: lift them above the transport bar while it covers the picture.
+        let covered_px = if ui.get_transport_over_video() {
+            let transport_top = area_h.saturating_sub(px(ui.get_transport_height()));
+            (y_px + fitted.1).saturating_sub(transport_top)
+        } else {
+            0
+        };
+        let margin = sub_margin_for(covered_px, fitted.1);
+        let player = Rc::clone(&active.player);
         match &active.output {
             Output::Software(output) => output.set_area(fitted.0, fitted.1),
             Output::Texture => GL.with(|cell| {
@@ -799,6 +857,12 @@ impl Video {
                 ui.window().request_redraw();
             }),
             Output::Window(_) => {}
+        }
+        if self.sub_margin != Some(margin) {
+            self.sub_margin = Some(margin);
+            if let Err(err) = player.set("sub-margin-y", &margin.to_string()) {
+                tracing::debug!(%err, "sub-margin-y");
+            }
         }
     }
 
@@ -909,6 +973,13 @@ impl Video {
                 if self.playback.looping { "no" } else { "inf" },
             ),
             "frame-step" => player.command(&["frame-step"]),
+            "speed-up" | "speed-down" => {
+                let speed = logic::step_speed(self.playback.speed, command == "speed-up");
+                player.set("speed", &speed.to_string())
+            }
+            "speed-reset" => player.set("speed", "1"),
+            "cycle-sub" => player.command(&["cycle", "sub"]),
+            "cycle-audio" => player.command(&["cycle", "audio"]),
             "frame-back-step" => player.command(&["frame-back-step"]),
             "screenshot" => {
                 self.screenshot();
@@ -1056,4 +1127,16 @@ fn unique_path(dir: &Path, stem: &str, extension: &str) -> PathBuf {
         .map(|n| dir.join(format!("{stem} ({n}).{extension}")))
         .find(|p| !p.exists())
         .unwrap_or(first)
+}
+
+/// mpv's `sub-margin-y` (in its 720-line "scaled pixels") that keeps subtitles above
+/// `overlap` physical pixels at the bottom of a picture `height` pixels tall. 22 is mpv's
+/// default margin.
+fn sub_margin_for(overlap: u32, height: u32) -> i64 {
+    const DEFAULT: i64 = 22;
+    if overlap == 0 || height == 0 {
+        return DEFAULT;
+    }
+    let scaled = u64::from(overlap) * 720 / u64::from(height);
+    (DEFAULT + i64::try_from(scaled).unwrap_or(0)).min(600)
 }

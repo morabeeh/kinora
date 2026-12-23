@@ -7,6 +7,8 @@
 // In release builds on Windows, don't open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chrome;
+mod film;
 mod frame;
 mod logging;
 mod renderer;
@@ -93,6 +95,7 @@ fn main() -> anyhow::Result<()> {
     let choice = renderer::choose(&settings, args.renderer);
     let selected = renderer::select(choice);
     let window = ui::AppWindow::new().context("could not create the main window")?;
+    select_language();
     let options = viewer::StartOptions {
         bench_startup: args.bench_startup.then_some(started),
         force_lite: args.lite,
@@ -101,6 +104,7 @@ fn main() -> anyhow::Result<()> {
     };
     viewer::install(&window, settings, hardware, options)?;
     wire_callbacks(&window);
+    read_desktop_prefs();
     probe_gpu(&window, selected);
 
     if let Err(err) = window.show() {
@@ -201,8 +205,108 @@ fn is_key(text: &str, key: Key) -> bool {
     chars.next() == Some(c) && chars.next().is_none()
 }
 
-/// Keyboard map (brief §5.3–5.4; the full table goes into `UI_SPEC.md` in Phase 4).
-fn handle_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool, shift: bool) -> bool {
+/// Picks the bundled translation for the OS language (English needs none). A language
+/// without a translation silently stays English.
+fn select_language() {
+    let Some(locale) = sys_locale_name() else {
+        return;
+    };
+    // "de-DE" / "de_DE.UTF-8" → try "de_DE", then "de".
+    let full = locale.split('.').next().unwrap_or("").replace('-', "_");
+    let short = full.split('_').next().unwrap_or("").to_owned();
+    for candidate in [full.as_str(), short.as_str()] {
+        if candidate.is_empty() || candidate == "en" {
+            return;
+        }
+        if slint::select_bundled_translation(candidate).is_ok() {
+            tracing::info!(language = candidate, "translation selected");
+            return;
+        }
+    }
+    tracing::debug!(%locale, "no translation for this language; using English");
+}
+
+/// The OS UI language, from the usual environment variables (Linux/macOS) or `LANG`-style
+/// settings; Windows passes its UI language through the same variables only in MSYS
+/// shells, so on Windows this stays English until a translation exists (Phase 8).
+fn sys_locale_name() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
+}
+
+/// Reads "reduce motion" / high contrast off the UI thread (it may spawn `gsettings`).
+fn read_desktop_prefs() {
+    let spawned = std::thread::Builder::new()
+        .name("desktop-prefs".into())
+        .spawn(|| {
+            let prefs = kinora_platform::desktop::read();
+            let _ = slint::invoke_from_event_loop(move || {
+                with_viewer(move |v| v.set_desktop_prefs(prefs));
+            });
+        });
+    if let Err(err) = spawned {
+        tracing::debug!(%err, "could not read desktop preferences");
+    }
+}
+
+/// Keys that work everywhere, even on the Settings page and over overlays.
+fn handle_global_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool) -> Option<bool> {
+    let ui = window.upgrade()?;
+    let handled = match text {
+        _ if is_key(text, Key::Escape) => {
+            let closed = with_viewer_result(viewer::Viewer::escape).unwrap_or(false);
+            if !closed {
+                leave_fullscreen(window);
+            }
+            true
+        }
+        "q" | "Q" | "w" | "W" if ctrl => {
+            let _ = slint::quit_event_loop();
+            true
+        }
+        "," if ctrl => {
+            let open = !ui.get_settings_open();
+            with_viewer(move |v| v.set_settings_open(open));
+            true
+        }
+        _ if is_key(text, Key::F1) || text == "?" => {
+            ui.set_more_open(false);
+            ui.set_shortcuts_open(!ui.get_shortcuts_open());
+            true
+        }
+        _ => return None,
+    };
+    Some(handled)
+}
+
+/// Runs `f` with the viewer right now and returns its result (`None` if the viewer is busy).
+fn with_viewer_result<T: 'static>(f: impl FnOnce(&mut viewer::Viewer) -> T + 'static) -> Option<T> {
+    let result = std::rc::Rc::new(std::cell::Cell::new(None));
+    let slot = std::rc::Rc::clone(&result);
+    viewer::with_viewer_now(move |v| slot.set(Some(f(v))));
+    result.take()
+}
+
+/// Keyboard map (`UI_SPEC.md` §4).
+fn handle_key(
+    window: &slint::Weak<ui::AppWindow>,
+    text: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    if let Some(handled) = handle_global_key(window, text, ctrl) {
+        return handled;
+    }
+    let Some(ui) = window.upgrade() else {
+        return false;
+    };
+    // The Settings page and the shortcuts overlay keep the other keys for themselves.
+    if ui.get_settings_open() || ui.get_shortcuts_open() {
+        return false;
+    }
     if video::is_active() && handle_video_key(text, ctrl, shift) {
         return true;
     }
@@ -217,16 +321,16 @@ fn handle_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool, shift
         _ if is_key(text, Key::UpArrow) => with_viewer(|v| v.pan_step(0.0, -1.0)),
         _ if is_key(text, Key::DownArrow) => with_viewer(|v| v.pan_step(0.0, 1.0)),
         _ if is_key(text, Key::F11) => toggle_fullscreen(window),
-        _ if is_key(text, Key::Escape) => leave_fullscreen(window),
+        _ if is_key(text, Key::F5) => toggle_slideshow(window),
+        _ if is_key(text, Key::Return) && alt => with_viewer(viewer::Viewer::toggle_info),
         "0" if ctrl => with_viewer(viewer::Viewer::fit),
         "1" if ctrl => with_viewer(viewer::Viewer::actual_size),
         "+" | "=" => with_viewer(|v| v.zoom_steps(1, None)),
         "-" | "_" => with_viewer(|v| v.zoom_steps(-1, None)),
         "r" | "R" => with_viewer(move |v| v.rotate(!shift)),
         "o" | "O" if ctrl => open_dialog(),
-        "q" | "Q" | "w" | "W" if ctrl => {
-            let _ = slint::quit_event_loop();
-        }
+        "f" | "F" if !ctrl => with_viewer(viewer::Viewer::toggle_filmstrip),
+        "i" | "I" if !ctrl => with_viewer(viewer::Viewer::toggle_info),
         " " => with_viewer(|v| {
             let _ = v.toggle_animation();
         }),
@@ -239,6 +343,14 @@ fn handle_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool, shift
         _ => return false,
     }
     true
+}
+
+fn toggle_slideshow(window: &slint::Weak<ui::AppWindow>) {
+    let started = with_viewer_result(viewer::Viewer::toggle_slideshow).unwrap_or(false);
+    if let Some(ui) = window.upgrade() {
+        // A slideshow runs full screen; stopping it leaves full screen.
+        set_fullscreen(&ui, started);
+    }
 }
 
 /// Keys while a video is shown (brief §5.5). Left/Right still mean previous/next item
@@ -264,21 +376,36 @@ fn handle_video_key(text: &str, ctrl: bool, shift: bool) -> bool {
         "m" | "M" => command("mute"),
         "," => command("frame-back-step"),
         "." => command("frame-step"),
+        "[" => command("speed-down"),
+        "]" => command("speed-up"),
+        _ if is_key(text, Key::Backspace) => command("speed-reset"),
+        "s" | "S" => command("screenshot"),
+        "v" | "V" => command("cycle-sub"),
+        "a" | "A" => command("cycle-audio"),
         _ => return false,
     }
     true
 }
 
+fn set_fullscreen(ui: &ui::AppWindow, on: bool) {
+    ui.window().set_fullscreen(on);
+    ui.set_fullscreen(on);
+    // Full screen starts with the chrome hidden; leaving it shows the chrome again.
+    ui.set_chrome_shown(!on);
+}
+
 fn toggle_fullscreen(window: &slint::Weak<ui::AppWindow>) {
     if let Some(ui) = window.upgrade() {
         let full = ui.window().is_fullscreen();
-        ui.window().set_fullscreen(!full);
+        set_fullscreen(&ui, !full);
     }
 }
 
 fn leave_fullscreen(window: &slint::Weak<ui::AppWindow>) {
-    if let Some(ui) = window.upgrade() {
-        ui.window().set_fullscreen(false);
+    if let Some(ui) = window.upgrade()
+        && ui.window().is_fullscreen()
+    {
+        set_fullscreen(&ui, false);
     }
 }
 
@@ -316,7 +443,7 @@ fn open_dialog() {
 
 fn wire_callbacks(window: &ui::AppWindow) {
     let weak = window.as_weak();
-    window.on_key(move |text, ctrl, shift, _alt| handle_key(&weak, text.as_str(), ctrl, shift));
+    window.on_key(move |text, ctrl, shift, alt| handle_key(&weak, text.as_str(), ctrl, shift, alt));
     window.on_navigate(|delta| {
         with_viewer(move |v| v.navigate(if delta < 0 { Nav::Previous } else { Nav::Next }));
     });
@@ -354,9 +481,26 @@ fn wire_callbacks(window: &ui::AppWindow) {
         "zoom-toggle" => with_viewer(|v| v.toggle_fit(None)),
         "fit" => with_viewer(viewer::Viewer::fit),
         "rotate" => with_viewer(|v| v.rotate(true)),
+        "rotate-ccw" => with_viewer(|v| v.rotate(false)),
         "fullscreen" => toggle_fullscreen(&weak),
+        "info" => with_viewer(viewer::Viewer::toggle_info),
+        "filmstrip" => with_viewer(viewer::Viewer::toggle_filmstrip),
+        "slideshow" => toggle_slideshow(&weak),
+        "settings" => with_viewer(|v| v.set_settings_open(true)),
+        "settings-close" => with_viewer(|v| v.set_settings_open(false)),
+        "shortcuts" => {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_shortcuts_open(true);
+            }
+        }
+        "more" => {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_more_open(!ui.get_more_open());
+            }
+        }
         other => tracing::warn!(command = other, "unknown command"),
     });
+    wire_chrome_callbacks(window);
     window.on_resized(|| with_viewer(viewer::Viewer::resized));
     let weak = window.as_weak();
     window.on_video_command(move |command| match command.as_str() {
@@ -380,5 +524,29 @@ fn wire_callbacks(window: &ui::AppWindow) {
                 tracing::debug!(%err, "volume");
             }
         });
+    });
+}
+
+/// Callbacks of the Phase 4 chrome: zoom slider, filmstrip, Settings page, recent files.
+fn wire_chrome_callbacks(window: &ui::AppWindow) {
+    window.on_zoom_slider(|f| with_viewer(move |v| v.zoom_slider(f64::from(f))));
+    window.on_film_select(|i| {
+        if let Ok(index) = usize::try_from(i) {
+            with_viewer(move |v| v.film_select(index));
+        }
+    });
+    window.on_film_range(|a, b| {
+        if let (Ok(a), Ok(b)) = (usize::try_from(a.max(0)), usize::try_from(b.max(0))) {
+            with_viewer(move |v| v.film_mut().visible(a, b));
+        }
+    });
+    window.on_setting_changed(|key, value| {
+        with_viewer(move |v| v.setting_changed(key.as_str(), value.as_str()));
+    });
+    window.on_toast_copied(|| with_viewer(|v| v.toast(chrome::tr("Copied"))));
+    window.on_settings_action(|action| with_viewer(move |v| v.settings_action(action.as_str())));
+    window.on_open_recent(|path| {
+        let path = PathBuf::from(path.as_str());
+        with_viewer(move |v| v.open(&path));
     });
 }

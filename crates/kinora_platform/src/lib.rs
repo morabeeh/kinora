@@ -5,10 +5,10 @@
 //! `unsafe` is allowed in this crate only (and in `kinora_video`); every block carries a
 //! `// SAFETY:` comment.
 
+pub mod desktop;
 pub mod folder;
 pub mod fs;
 pub mod gl;
-pub mod desktop;
 pub mod hardware;
 pub mod paths;
 pub mod single_instance;

@@ -284,9 +284,37 @@ impl QuarterTurns {
     }
 }
 
+/// Zoom range of the toolbar slider (5 %–800 %); keys and the wheel go further.
+pub const SLIDER_MIN_ZOOM: f64 = 0.05;
+/// Upper end of the slider range.
+pub const SLIDER_MAX_ZOOM: f64 = 8.0;
+
+/// Slider position (0..=1) for a zoom factor, on a logarithmic scale.
+#[must_use]
+pub fn zoom_to_slider(zoom: f64) -> f64 {
+    let (lo, hi) = (SLIDER_MIN_ZOOM.ln(), SLIDER_MAX_ZOOM.ln());
+    ((zoom.clamp(SLIDER_MIN_ZOOM, SLIDER_MAX_ZOOM).ln() - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
+/// Zoom factor for a slider position (inverse of [`zoom_to_slider`]).
+#[must_use]
+pub fn slider_to_zoom(position: f64) -> f64 {
+    let (lo, hi) = (SLIDER_MIN_ZOOM.ln(), SLIDER_MAX_ZOOM.ln());
+    (lo + position.clamp(0.0, 1.0) * (hi - lo)).exp()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_round_trip() {
+        for zoom in [0.05, 0.1, 0.5, 1.0, 2.0, 8.0] {
+            assert!((slider_to_zoom(zoom_to_slider(zoom)) - zoom).abs() < 1e-9);
+        }
+        assert!((zoom_to_slider(100.0) - 1.0).abs() < 1e-12);
+        assert!(zoom_to_slider(0.001).abs() < 1e-12);
+    }
     use proptest::prelude::*;
 
     const BIG: Size = Size::new(6000, 4000);

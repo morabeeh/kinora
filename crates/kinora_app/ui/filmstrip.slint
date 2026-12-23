@@ -1,0 +1,101 @@
+// The filmstrip (F; UI_SPEC §3.2). Thumbnails are loaded lazily: the strip reports which
+// cells are visible and Rust fills in `thumb` for them. The current item is kept centred.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { FilmItem } from "types.slint";
+import { IconButton } from "widgets.slint";
+
+export component Filmstrip inherits Rectangle {
+    in property <[FilmItem]> items;
+    in property <int> current;
+    in property <bool> solid;
+    callback select(int);
+    callback visible-range(int, int);   // first and last visible index (for lazy loading)
+
+    property <length> cell: Theme.thumb-size + Theme.space-2;
+    property <length> content-width: root.items.length * root.cell;
+    // Scroll so the current cell is centred (clamped at both ends).
+    property <length> target-x: clamp(
+        flick.width / 2 - (root.current + 0.5) * root.cell,
+        min(0px, flick.width - root.content-width),
+        0px);
+    property <int> first: max(0, floor(-flick.content-x / root.cell));
+    property <int> last: min(root.items.length - 1, ceil((-flick.content-x + flick.width) / root.cell));
+    changed first => { root.visible-range(root.first, root.last); }
+    changed last => { root.visible-range(root.first, root.last); }
+    changed current => { flick.content-x = root.target-x; }
+    changed width => { flick.content-x = root.target-x; }
+    init => { flick.content-x = root.target-x; root.visible-range(root.first, root.last); }
+
+    height: Theme.filmstrip-height;
+    background: root.solid ? Theme.bar-solid : Theme.bar-background;
+    accessible-role: list;
+    accessible-label: @tr("Filmstrip");
+    accessible-item-count: root.items.length;
+
+    Rectangle { height: 1px; y: 0; background: Theme.bar-border; }
+
+    HorizontalLayout {
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1;
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.chevron-left;
+            label: @tr("Previous");
+            enabled: root.current > 0;
+            clicked => { root.select(root.current - 1); }
+        }
+        flick := Flickable {
+            horizontal-stretch: 1;
+            content-width: max(self.width, root.content-width);
+            content-height: self.height;
+            interactive: true;
+            for item[i] in root.items: Rectangle {
+                x: i * root.cell + Theme.space-1;
+                y: (root.height - Theme.thumb-size) / 2;
+                width: Theme.thumb-size;
+                height: Theme.thumb-size;
+                // Only cells near the viewport exist as real pixels; others are empty boxes.
+                background: #3a3a3a;
+                border-radius: Theme.radius-clip;
+                clip: Theme.round;
+                accessible-role: list-item;
+                accessible-label: item.name;
+                accessible-item-index: i;
+                accessible-item-selectable: true;
+                accessible-item-selected: i == root.current;
+                accessible-action-default => { root.select(i); }
+                if item.has-thumb: Image {
+                    source: item.thumb;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: cover;
+                }
+                if item.video: Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    x: parent.width - self.width - 4px;
+                    y: parent.height - self.height - 4px;
+                    background: #000000b0;
+                    border-radius: Theme.round ? 12px : 2px;
+                    Image { source: Icons.play-filled; width: 14px; height: 14px; colorize: #ffffff; }
+                }
+                // Lite: a frame on top instead of clipping the thumbnail's corners.
+                Rectangle {
+                    border-radius: Theme.radius-clip;
+                    border-width: i == root.current ? 2px : (touch.has-hover ? 1px : (Theme.flat ? 1px : 0px));
+                    border-color: i == root.current ? Theme.accent : touch.has-hover ? Theme.text : Theme.bar-border;
+                }
+                touch := TouchArea { clicked => { root.select(i); } }
+            }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.chevron-right;
+            label: @tr("Next");
+            enabled: root.current < root.items.length - 1;
+            clicked => { root.select(root.current + 1); }
+        }
+    }
+}

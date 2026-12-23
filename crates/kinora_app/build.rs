@@ -1,6 +1,28 @@
 //! Build script: compiles the `.slint` UI files into Rust code at build time
 //! (similar to how XAML is compiled into generated C# partial classes).
+//!
+//! Translations (`translations/<lang>/LC_MESSAGES/kinora_app.po`) are bundled into the
+//! binary, so no gettext runtime is needed on any OS. Slint refuses an empty folder, so
+//! bundling switches on with the first `.po` file (v1 ships English only).
+
+use std::path::Path;
+
+fn has_translations(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|langs| {
+        langs.filter_map(Result::ok).any(|lang| {
+            lang.path()
+                .join("LC_MESSAGES")
+                .join("kinora_app.po")
+                .is_file()
+        })
+    })
+}
 
 fn main() -> Result<(), slint_build::CompileError> {
-    slint_build::compile("ui/app_window.slint")
+    println!("cargo:rerun-if-changed=translations");
+    let mut config = slint_build::CompilerConfiguration::new();
+    if has_translations(Path::new("translations")) {
+        config = config.with_bundled_translations("translations");
+    }
+    slint_build::compile_with_config("ui/app_window.slint", config)
 }

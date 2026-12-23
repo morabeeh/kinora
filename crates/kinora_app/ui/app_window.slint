@@ -1,15 +1,43 @@
 import { Theme } from "theme.slint";
-import { BarButton, EdgeArrow } from "widgets.slint";
+import { Icons } from "icons.slint";
+import { EdgeArrow, MenuEntry, Tip, Tooltip } from "widgets.slint";
 import { TransportBar, MenuItem } from "transport.slint";
+import { TopBar } from "topbar.slint";
+import { Filmstrip } from "filmstrip.slint";
+import { InfoPanel, MoreMenu } from "panels.slint";
+import { SettingsPage } from "settings_page.slint";
+import { EmptyScreen, ErrorCard, ShortcutsOverlay, Toast } from "overlays.slint";
+import { FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard } from "types.slint";
 
-export { Theme, MenuItem }
+export { Theme, MenuItem, FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard }
+
+// A small text button inside the stutter hint.
+component TopBarHintButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    y: 4px;
+    height: 32px;
+    width: t.preferred-width + 2 * Theme.space-3;
+    border-radius: Theme.radius-small;
+    background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text == "✕" ? @tr("Dismiss") : root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text { text: root.text; color: Theme.text; vertical-alignment: center; horizontal-alignment: center; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
 
 // What the canvas currently shows.
 export enum CanvasState { empty, loading, image, error, video }
 
-// The main Kinora window (Phase 2: core image viewer).
+// The main Kinora window (UI_SPEC §3).
 // Rust renders the visible part of the image at exactly the on-screen size in physical
 // pixels ("CPU viewport", ADR 0004); Slint only places that buffer 1:1.
+//
+// Layout contract with Rust: the image/video is fitted into the window minus `reserve-right`
+// (info panel) and `reserve-bottom` (filmstrip). Under backend B (native mpv window) the
+// video goes between the top bar and the transport bar instead, and is hidden while
+// `video-hidden` is true (settings page, shortcuts overlay: UI_SPEC D9).
 export component AppWindow inherits Window {
     // --- data from Rust ---
     in property <CanvasState> state: CanvasState.empty;
@@ -21,11 +49,25 @@ export component AppWindow inherits Window {
     in property <string> file-name;
     in property <string> position;   // "12 / 240"
     in property <string> zoom-label; // "27 %"
+    in property <float> zoom-fraction; // zoom slider position 0..1
     in property <string> error-title;
     in property <string> error-message;
+    in property <string> error-detail;
     in property <string> toast;
     in property <bool> can-navigate;
     in property <bool> busy;
+    in property <bool> fullscreen;
+    in property <[FilmItem]> film-items;
+    in property <int> film-current;
+    in property <[InfoSection]> info-sections;
+    in property <string> info-gps;
+    in property <[RecentItem]> recent;
+    in property <[ShortcutGroup]> shortcut-groups;
+    in property <[SettingRow]> setting-rows;
+    in property <PerformanceCard> performance;
+    in property <string> version;
+    in property <string> diagnostics;
+    in property <string> restart-note;
     // --- video (Phase 3) ---
     in property <image> video-frame;       // backend A texture or backend C frame
     in property <int> video-x;             // physical px, fitted like a photo
@@ -33,7 +75,7 @@ export component AppWindow inherits Window {
     in property <int> video-width;
     in property <int> video-height;
     in property <bool> video-ready;        // first frame arrived (until then the previous photo stays)
-    in property <bool> video-overlay: true; // false for backend B: controls below the video
+    in property <bool> video-overlay: true; // false for backend B: controls beside the video
     in property <bool> video-playing;
     in property <float> video-progress;
     in property <float> video-buffered;
@@ -49,11 +91,44 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> video-subtitle-items;
     in property <[MenuItem]> video-speed-items;
     in property <bool> stutter-hint;
-    // Layout facts Rust needs to place the native video window (backend B).
+
+    // --- UI state (Rust toggles these from keys; clicks go through `command`) ---
+    in-out property <bool> info-on;
+    in-out property <bool> filmstrip-on;
+    in-out property <bool> settings-open;
+    in-out property <bool> shortcuts-open;
+    in-out property <bool> more-open;
+    in-out property <bool> chrome-shown: true;
+    in-out property <int> settings-section <=> settings.section;
+    in-out property <string> video-menu <=> transport.open-menu;
+
+    // --- derived state ---
+    out property <bool> backend-b: root.state == CanvasState.video && !root.video-overlay;
+    property <bool> has-item: root.state != CanvasState.empty;
+    property <bool> narrow: root.width < Theme.medium-min;
+    // Chrome never hides on the start screen, on an error card, while a video is paused, or
+    // under backend B (the native window swallows mouse moves that would bring it back).
+    out property <bool> chrome-visible: root.chrome-shown || !root.has-item || root.state == CanvasState.error
+        || root.backend-b || root.more-open
+        || (root.state == CanvasState.video && !root.video-playing) || transport.open-menu != "";
+    property <bool> filmstrip-shown: root.filmstrip-on && root.has-item && (!root.fullscreen || root.chrome-visible);
+    property <bool> side-open: (root.info-on && root.has-item) || (root.more-open && root.backend-b);
+
+    // --- layout facts Rust needs (logical lengths) ---
     out property <length> top-bar-height: Theme.bar-height;
     out property <length> transport-height: transport.wanted-height;
+    out property <length> reserve-right: root.side-open && (!root.narrow || root.backend-b) ? Theme.panel-width : 0px;
+    // In full screen the filmstrip overlays (it hides with the chrome) so nothing refits.
+    out property <length> reserve-bottom: root.filmstrip-shown && !root.fullscreen ? Theme.filmstrip-height : 0px;
+    // Transport over the video (A/C): Rust lifts the subtitles while it is shown (D5).
+    out property <bool> transport-over-video: root.state == CanvasState.video && root.video-overlay && root.chrome-visible;
+    out property <bool> video-hidden: root.settings-open || root.shortcuts-open;
     changed transport-height => { root.resized(); }
-    in-out property <string> video-menu <=> transport.open-menu;
+    changed reserve-right => { root.resized(); }
+    changed reserve-bottom => { root.resized(); }
+    changed transport-over-video => { root.resized(); }
+    changed video-hidden => { root.resized(); }
+    changed chrome-visible => { root.resized(); }
 
     // --- events to Rust ---
     callback key(string, bool, bool, bool) -> bool; // text, ctrl, shift, alt → handled
@@ -63,8 +138,14 @@ export component AppWindow inherits Window {
     callback drag-move(length, length);
     callback double-click(length, length);
     callback pointer-button(int);                    // 4 back, 5 forward
-    callback command(string);                        // toolbar actions
+    callback command(string);                        // toolbar and menu actions
     callback resized();
+    callback zoom-slider(float);
+    callback film-select(int);
+    callback film-range(int, int);
+    callback setting-changed(string, string);
+    callback settings-action(string);
+    callback open-recent(string);
     callback video-command(string);
     callback video-seek(float);
     callback video-hover(float);
@@ -78,12 +159,70 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: Theme.min-window-width;
     min-height: Theme.min-window-height;
-    background: Theme.canvas-background;
+    background: Theme.canvas;
     default-font-size: Theme.font-size;
     forward-focus: scope;
 
+    // Copies text to the clipboard through one hidden, read-only TextInput (Slint has no
+    // clipboard API in Rust, and one TextInput per Copy button cost ~200 KB of code each).
+    public function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.clear-selection();
+        root.toast-copied();
+    }
+    callback toast-copied();
+
+    // Pointer moved over the canvas: bring the chrome back (full screen: any move; windowed
+    // after a click-hide: only near the top or bottom edge) and restart the idle timer.
+    function pointer-moved(y: length) {
+        if (root.fullscreen || y < Theme.bar-height + 40px || y > root.height - 160px) {
+            root.chrome-shown = true;
+        }
+        idle.restart();
+    }
+
+    // The one tooltip timer: a hovered button's text appears after 600 ms.
+    Timer {
+        interval: 600ms;
+        running: Tip.pending != "" && Tip.text == "";
+        triggered => { Tip.text = Tip.pending; }
+    }
+
+    // Idle in full screen → hide the chrome (2.5 s, UI_SPEC §3.2).
+    idle := Timer {
+        interval: 2500ms;
+        running: root.fullscreen && root.chrome-shown && !root.more-open && transport.open-menu == "";
+        triggered => {
+            if (canvas.has-hover) { root.chrome-shown = false; }
+        }
+    }
+    // A single click toggles the chrome, but only once it is clear it wasn't a double-click.
+    click-timer := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.chrome-shown = !root.chrome-shown;
+        }
+    }
+
+    clipboard := TextInput {
+        visible: false;
+        read-only: true;
+        width: 0;
+        height: 0;
+        accessible-role: none;
+    }
+
     scope := FocusScope {
         key-pressed(event) => {
+            if (event.text == Key.Tab) {
+                // Tab moves focus (handled by Slint); show the chrome so focus is visible.
+                root.chrome-shown = true;
+                return reject;
+            }
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
                 return accept;
             }
@@ -91,7 +230,13 @@ export component AppWindow inherits Window {
         }
 
         canvas := TouchArea {
-            mouse-cursor: root.state == CanvasState.image ? (self.pressed ? MouseCursor.grabbing : MouseCursor.default) : MouseCursor.default;
+            property <length> down-x;
+            property <length> down-y;
+            mouse-cursor: root.fullscreen && !root.chrome-visible ? MouseCursor.none
+                : root.state == CanvasState.image ? (self.pressed ? MouseCursor.grabbing : MouseCursor.default)
+                : MouseCursor.default;
+            changed mouse-x => { if (self.has-hover) { root.pointer-moved(self.mouse-y); } }
+            changed mouse-y => { if (self.has-hover) { root.pointer-moved(self.mouse-y); } }
             scroll-event(event) => {
                 root.wheel(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.control);
                 accept
@@ -99,11 +244,18 @@ export component AppWindow inherits Window {
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down) {
                     if (event.button == PointerEventButton.left) {
+                        self.down-x = self.mouse-x;
+                        self.down-y = self.mouse-y;
                         root.drag-start(self.mouse-x, self.mouse-y);
                     } else if (event.button == PointerEventButton.back) {
                         root.pointer-button(4);
                     } else if (event.button == PointerEventButton.forward) {
                         root.pointer-button(5);
+                    }
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    if (abs(self.mouse-x - self.down-x) < 4px && abs(self.mouse-y - self.down-y) < 4px
+                        && root.has-item && !root.backend-b) {
+                        click-timer.running = true;
                     }
                 }
             }
@@ -112,8 +264,12 @@ export component AppWindow inherits Window {
                     root.drag-move(self.mouse-x, self.mouse-y);
                 }
             }
-            double-clicked => { root.double-click(self.mouse-x, self.mouse-y); }
+            double-clicked => {
+                click-timer.running = false;
+                root.double-click(self.mouse-x, self.mouse-y);
+            }
 
+            // Checkerboard area is drawn by Rust into the frame; Slint only places it.
             Image {
                 x: root.frame-x * 1phx;
                 y: root.frame-y * 1phx;
@@ -126,8 +282,9 @@ export component AppWindow inherits Window {
                 // arrives (no black flash between items).
                 visible: root.state == CanvasState.image || root.state == CanvasState.loading
                     || (root.state == CanvasState.video && !root.video-ready);
-                accessible-role: image;
+                accessible-role: AccessibleRole.image;
                 accessible-label: root.file-name;
+                accessible-description: root.position;
             }
             Image {
                 x: root.video-x * 1phx;
@@ -138,195 +295,260 @@ export component AppWindow inherits Window {
                 image-fit: fill;
                 image-rendering: smooth;
                 visible: root.state == CanvasState.video && root.video-ready && root.video-overlay;
-                accessible-role: image;
+                accessible-role: AccessibleRole.image;
                 accessible-label: root.file-name;
+                accessible-description: root.video-elapsed + " / " + root.video-total;
             }
         }
-    }
 
-    // Empty start screen.
-    if root.state == CanvasState.empty: VerticalLayout {
-        alignment: center;
-        spacing: Theme.space-4;
-        Text {
-            text: @tr("Open a photo or video");
-            color: Theme.text;
-            font-size: Theme.font-size-title;
-            horizontal-alignment: center;
+        // Empty start screen.
+        if root.state == CanvasState.empty: EmptyScreen {
+            y: Theme.bar-height;
+            height: root.height - Theme.bar-height;
+            recent: root.recent;
+            open => { root.command("open"); }
+            open-recent(path) => { root.open-recent(path); }
         }
-        HorizontalLayout {
-            alignment: center;
-            BarButton {
-                text: @tr("Open…");
-                tooltip: @tr("Open a file (Ctrl+O)");
-                clicked => { root.command("open"); }
-            }
-        }
-        Text {
-            text: @tr("or drop a file onto this window");
-            color: Theme.text-dim;
-            horizontal-alignment: center;
-        }
-    }
 
-    // Error / unsupported card: the app never crashes on a bad file.
-    if root.state == CanvasState.error: Rectangle {
-        width: min(480px, root.width - 2 * Theme.space-8);
-        height: card-layout.preferred-height;
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        background: Theme.card-background;
-        border-radius: Theme.radius;
-        border-width: 1px;
-        border-color: Theme.bar-border;
-        accessible-role: groupbox;
-        accessible-label: root.error-title;
-        card-layout := VerticalLayout {
-            padding: Theme.space-6;
-            spacing: Theme.space-3;
-            Text {
-                text: root.error-title;
-                color: root.state == CanvasState.error ? Theme.error : Theme.text;
-                font-size: Theme.font-size-title;
-                wrap: word-wrap;
+        // Error / unsupported card.
+        if root.state == CanvasState.error: ErrorCard {
+            width: min(480px, root.width - root.reserve-right - 2 * Theme.space-8);
+            x: (root.width - root.reserve-right - self.width) / 2;
+            y: (root.height - root.reserve-bottom - self.height) / 2;
+            title: root.error-title;
+            message: root.error-message;
+            detail: root.error-detail;
+        }
+
+        // Edge navigation arrows: appear when the pointer is near the left/right edge.
+        // Not over backend B's native video window (they would be hidden under it, D10).
+        if root.has-item && !root.backend-b: EdgeArrow {
+            x: Theme.space-4;
+            y: (root.height - root.reserve-bottom - self.height) / 2;
+            icon: Icons.chevron-left;
+            label: @tr("Previous");
+            shortcut: "←";
+            enabled: root.can-navigate;
+            shown: root.can-navigate && root.chrome-visible && canvas.has-hover && canvas.mouse-x < 120px;
+            clicked => { root.navigate(-1); }
+        }
+        if root.has-item && !root.backend-b: EdgeArrow {
+            x: root.width - root.reserve-right - self.width - Theme.space-4;
+            y: (root.height - root.reserve-bottom - self.height) / 2;
+            icon: Icons.chevron-right;
+            label: @tr("Next");
+            shortcut: "→";
+            enabled: root.can-navigate;
+            shown: root.can-navigate && root.chrome-visible && canvas.has-hover
+                && canvas.mouse-x > root.width - root.reserve-right - 120px;
+            clicked => { root.navigate(1); }
+        }
+
+        // Filmstrip (F): bottom, full width.
+        if root.filmstrip-shown: Filmstrip {
+            x: 0;
+            y: root.height - self.height;
+            width: root.width;
+            solid: root.backend-b;
+            items: root.film-items;
+            current: root.film-current;
+            select(i) => { root.film-select(i); }
+            visible-range(a, b) => { root.film-range(a, b); }
+        }
+
+        // Video transport bar: above the filmstrip; overlaid (A/C) or beside the video (B).
+        transport := TransportBar {
+            visible: root.state == CanvasState.video && root.chrome-visible;
+            x: 0;
+            y: root.height - (root.filmstrip-shown ? Theme.filmstrip-height : 0px) - self.height;
+            width: root.width - root.reserve-right;
+            height: root.transport-height;
+            solid: root.backend-b;
+            fullscreen: root.fullscreen;
+            playing: root.video-playing;
+            progress: root.video-progress;
+            buffered: root.video-buffered;
+            elapsed: root.video-elapsed;
+            total: root.video-total;
+            seek-text: root.video-elapsed + " / " + root.video-total;
+            hover-label: root.video-hover-label;
+            volume: root.video-volume;
+            muted: root.video-muted;
+            speed-label: root.video-speed;
+            looping: root.video-looping;
+            can-navigate: root.can-navigate;
+            skip-seconds: root.video-skip-seconds;
+            audio-items: root.video-audio-items;
+            subtitle-items: root.video-subtitle-items;
+            speed-items: root.video-speed-items;
+            command(c) => { root.video-command(c); }
+            seek(f) => { root.video-seek(f); }
+            hover(f) => { root.video-hover(f); }
+            set-volume(v) => { root.video-set-volume(v); }
+        }
+
+        // Info panel (I): right side, between the top bar and the filmstrip.
+        if root.info-on && root.has-item && !(root.more-open && root.backend-b): InfoPanel {
+            x: root.width - self.width;
+            y: Theme.bar-height;
+            height: root.height - Theme.bar-height - (root.filmstrip-shown ? Theme.filmstrip-height : 0px);
+            sections: root.info-sections;
+            gps: root.info-gps;
+            close => { root.command("info"); }
+            copy-text(t) => { root.copy-text(t); }
+        }
+
+        // Top bar.
+        topbar := TopBar {
+            y: root.chrome-visible ? 0px : -self.height;
+            animate y { duration: Theme.motion-slow; easing: ease-out; }
+            width: root.width;
+            file-name: root.file-name;
+            position: root.position;
+            zoom-label: root.zoom-label;
+            zoom-fraction: root.zoom-fraction;
+            is-image: root.state == CanvasState.image;
+            has-item: root.has-item;
+            info-on: root.info-on;
+            filmstrip-on: root.filmstrip-on;
+            fullscreen: root.fullscreen;
+            solid: root.backend-b;
+            more-open: root.more-open;
+            hint: root.backend-b ? (root.stutter-hint ? @tr("This video may stutter on this PC.") : root.toast) : "";
+            hint-actions: root.backend-b && root.stutter-hint;
+            command(c) => {
+                if (c == "open-vlc" || c == "dismiss-hint") {
+                    root.video-command(c);
+                } else {
+                    root.command(c);
+                }
             }
-            Text {
-                text: root.error-message;
-                color: Theme.text;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.file-name;
-                color: Theme.text-dim;
-                wrap: word-wrap;
+            zoom-slider(f) => { root.zoom-slider(f); }
+        }
+
+        // Busy indicator (thin bar under the top bar while a decode is running).
+        if root.busy: Rectangle {
+            y: root.chrome-visible ? Theme.bar-height : 0px;
+            height: 2px;
+            width: root.width;
+            background: Theme.accent;
+        }
+
+        // Non-blocking hint for files beyond this PC (brief §7.6). Backend B: in the top bar.
+        if root.state == CanvasState.video && root.stutter-hint && !root.backend-b: Rectangle {
+            x: (root.width - root.reserve-right - self.width) / 2;
+            y: transport.y - self.height - Theme.space-4;
+            width: hint-layout.preferred-width;
+            height: Theme.toast-height;
+            background: Theme.toast-background;
+            border-radius: Theme.radius;
+            accessible-role: groupbox;
+            accessible-label: @tr("This video may stutter on this PC");
+            accessible-live-region: polite;
+            hint-layout := HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-2;
+                spacing: Theme.space-2;
+                Image { source: Icons.warning; width: Theme.icon-size; height: Theme.icon-size; y: (parent.height - self.height) / 2; colorize: Theme.warning; }
+                Text { text: @tr("This video may stutter on this PC."); color: Theme.text; vertical-alignment: center; }
+                TopBarHintButton { text: @tr("Open with VLC"); clicked => { root.video-command("open-vlc"); } }
+                TopBarHintButton { text: "✕"; clicked => { root.video-command("dismiss-hint"); } }
             }
         }
-    }
 
-    // Edge navigation arrows: appear when the pointer is near the left/right edge.
-    EdgeArrow {
-        x: Theme.space-4;
-        y: (root.height - self.height) / 2;
-        glyph: "‹";
-        label: @tr("Previous");
-        shown: root.can-navigate && canvas.has-hover && canvas.mouse-x < 120px;
-        clicked => { root.navigate(-1); }
-    }
-    EdgeArrow {
-        x: root.width - self.width - Theme.space-4;
-        y: (root.height - self.height) / 2;
-        glyph: "›";
-        label: @tr("Next");
-        shown: root.can-navigate && canvas.has-hover && canvas.mouse-x > root.width - 120px;
-        clicked => { root.navigate(1); }
-    }
-
-    // Video transport bar.
-    transport := TransportBar {
-        visible: root.state == CanvasState.video;
-        x: 0;
-        y: root.height - self.height;
-        width: root.width;
-        height: root.transport-height;
-        playing: root.video-playing;
-        progress: root.video-progress;
-        buffered: root.video-buffered;
-        elapsed: root.video-elapsed;
-        total: root.video-total;
-        hover-label: root.video-hover-label;
-        volume: root.video-volume;
-        muted: root.video-muted;
-        speed-label: root.video-speed;
-        looping: root.video-looping;
-        can-navigate: root.can-navigate;
-        skip-seconds: root.video-skip-seconds;
-        audio-items: root.video-audio-items;
-        subtitle-items: root.video-subtitle-items;
-        speed-items: root.video-speed-items;
-        command(c) => { root.video-command(c); }
-        seek(f) => { root.video-seek(f); }
-        hover(f) => { root.video-hover(f); }
-        set-volume(v) => { root.video-set-volume(v); }
-    }
-    // Top bar.
-    Rectangle {
-        y: 0;
-        height: Theme.bar-height;
-        background: Theme.bar-background;
-        HorizontalLayout {
-            padding-left: Theme.space-3;
-            padding-right: Theme.space-2;
-            spacing: Theme.space-1;
-            alignment: stretch;
-            Text {
-                text: root.file-name;
-                color: Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-                min-width: 80px;
-            }
-            Text {
-                text: root.position;
-                color: Theme.text-dim;
-                vertical-alignment: center;
-                accessible-label: @tr("Position in folder");
-            }
-            Rectangle { width: Theme.space-4; }
-            BarButton { text: "−"; tooltip: @tr("Zoom out (−)"); enabled: root.state == CanvasState.image; clicked => { root.command("zoom-out"); } y: (parent.height - self.height) / 2; }
-            BarButton { text: root.zoom-label; tooltip: @tr("Toggle fit / 100 %"); enabled: root.state == CanvasState.image; clicked => { root.command("zoom-toggle"); } min-width: 64px; y: (parent.height - self.height) / 2; }
-            BarButton { text: "+"; tooltip: @tr("Zoom in (+)"); enabled: root.state == CanvasState.image; clicked => { root.command("zoom-in"); } y: (parent.height - self.height) / 2; }
-            BarButton { text: @tr("Fit"); tooltip: @tr("Fit to window (Ctrl+0)"); enabled: root.state == CanvasState.image; clicked => { root.command("fit"); } y: (parent.height - self.height) / 2; }
-            BarButton { text: "⟳"; tooltip: @tr("Rotate view (R)"); enabled: root.state == CanvasState.image; clicked => { root.command("rotate"); } y: (parent.height - self.height) / 2; }
-            BarButton { text: @tr("Open…"); tooltip: @tr("Open a file (Ctrl+O)"); clicked => { root.command("open"); } y: (parent.height - self.height) / 2; }
-            BarButton { text: "⛶"; tooltip: @tr("Full screen (F11)"); clicked => { root.command("fullscreen"); } y: (parent.height - self.height) / 2; }
-        }
-    }
-
-    // Busy indicator (thin bar under the top bar while a decode is running).
-    Rectangle {
-        y: Theme.bar-height;
-        height: 2px;
-        width: root.busy ? root.width : 0px;
-        background: Theme.accent;
-        visible: root.busy;
-    }
-
-    // Toast ("End of folder", "Copied"…).
-    // Non-blocking hint for files beyond this PC (brief §7.6).
-    if root.state == CanvasState.video && root.stutter-hint: Rectangle {
-        x: (root.width - self.width) / 2;
-        // Backend B: the native video window covers the middle, so use the top bar.
-        y: root.video-overlay ? root.height - root.transport-height - self.height - Theme.space-4 : (Theme.bar-height - self.height) / 2;
-        width: hint-layout.preferred-width;
-        height: 40px;
-        background: Theme.toast-background;
-        border-radius: Theme.radius;
-        accessible-role: groupbox;
-        accessible-label: @tr("This video may stutter on this PC");
-        hint-layout := HorizontalLayout {
-            padding-left: Theme.space-4;
-            padding-right: Theme.space-2;
-            spacing: Theme.space-2;
-            Text { text: @tr("This video may stutter on this PC."); color: Theme.text; vertical-alignment: center; }
-            BarButton { y: 4px; text: @tr("Open with VLC"); clicked => { root.video-command("open-vlc"); } }
-            BarButton { y: 4px; text: "✕"; tooltip: @tr("Dismiss"); clicked => { root.video-command("dismiss-hint"); } }
-        }
-    }
-    if root.toast != "": Rectangle {
-        width: toast-text.preferred-width + 2 * Theme.space-4;
-        height: 36px;
-        x: (root.width - self.width) / 2;
-        y: root.state != CanvasState.video ? root.height - self.height - Theme.space-8
-            : root.video-overlay ? root.height - self.height - root.transport-height - Theme.space-2
-            : (Theme.bar-height - self.height) / 2;
-        background: Theme.toast-background;
-        border-radius: Theme.radius;
-        toast-text := Text {
+        // Toast ("End of folder"…), above the bottom chrome. Backend B: in the top bar.
+        if root.toast != "" && !root.backend-b: Toast {
             text: root.toast;
-            color: Theme.text;
-            vertical-alignment: center;
-            horizontal-alignment: center;
+            x: (root.width - root.reserve-right - self.width) / 2;
+            y: (root.state == CanvasState.video && root.chrome-visible ? transport.y
+                : root.height - (root.filmstrip-shown ? Theme.filmstrip-height : 0px)) - self.height - Theme.space-8;
+        }
+
+        // ⋯ More menu: a card under the button (A/C), the side slot under backend B (D8).
+        if root.more-open && !root.backend-b: TouchArea {
+            // Click outside closes the menu.
+            clicked => { root.more-open = false; }
+        }
+        if root.more-open: MoreMenu {
+            as-panel: root.backend-b;
+            x: root.backend-b ? root.width - self.width : root.width - self.width - Theme.space-2;
+            y: Theme.bar-height + (root.backend-b ? 0px : Theme.space-1);
+            height: root.backend-b ? root.height - Theme.bar-height - root.transport-height : self.preferred-height;
+            entries: root.state == CanvasState.image
+                ? (topbar.wide ? [
+                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O" },
+                    { label: @tr("Rotate counter-clockwise"), command: "rotate-ccw", shortcut: "Shift+R" },
+                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
+                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
+                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
+                ] : [
+                    { label: @tr("Rotate clockwise"), command: "rotate", shortcut: "R" },
+                    { label: @tr("Filmstrip"), command: "filmstrip", shortcut: "F" },
+                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O", separator-before: true },
+                    { label: @tr("Rotate counter-clockwise"), command: "rotate-ccw", shortcut: "Shift+R" },
+                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
+                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
+                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
+                ])
+                : (topbar.wide || !root.has-item ? [
+                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O" },
+                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
+                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
+                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
+                ] : [
+                    { label: @tr("Filmstrip"), command: "filmstrip", shortcut: "F" },
+                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O", separator-before: true },
+                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
+                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
+                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
+                ]);
+            chosen(c) => {
+                root.more-open = false;
+                root.command(c);
+            }
+            close => { root.more-open = false; }
+        }
+
+        // Keyboard shortcuts overlay (? / F1).
+        if root.shortcuts-open: ShortcutsOverlay {
+            groups: root.shortcut-groups;
+            close => { root.shortcuts-open = false; root.resized(); }
+        }
+
+        // The one tooltip (see widgets.slint `Tip`), kept inside the window.
+        if Tip.text != "": Tooltip {
+            text: Tip.text;
+            x: clamp(Tip.x - self.width / 2, Theme.space-1, root.width - self.width - Theme.space-1);
+            y: Tip.above ? Tip.top - self.height - Theme.space-1 : Tip.bottom + Theme.space-1;
+            z: 100;
+        }
+        // Settings page: covers the whole window.
+        settings := SettingsPage {
+            visible: root.settings-open;
+            // Fixed constraints: the page's contents never feed back into the window size.
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            min-width: 0px;
+            min-height: 0px;
+            max-width: 100000px;
+            max-height: 100000px;
+            narrow: root.narrow;
+            rows: root.setting-rows;
+            performance: root.performance;
+            version: root.version;
+            diagnostics: root.diagnostics;
+            restart-note: root.restart-note;
+            changed(k, v) => { root.setting-changed(k, v); }
+            back => { root.command("settings-close"); }
+            action(a) => {
+                if (a == "copy-diagnostics") {
+                    root.copy-text(root.diagnostics);
+                } else {
+                    root.settings-action(a);
+                }
+            }
         }
     }
 }

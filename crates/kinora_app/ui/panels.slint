@@ -1,0 +1,144 @@
+// Side panels and menus (UI_SPEC §3.5, §3.7).
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, MenuRow, MenuEntry, Card } from "widgets.slint";
+import { InfoSection } from "types.slint";
+
+// Header row of a side panel: title + close button.
+component PanelHeader inherits HorizontalLayout {
+    in property <string> title;
+    callback close();
+    padding-left: Theme.space-4;
+    padding-right: Theme.space-2;
+    height: Theme.bar-height;
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-size-title;
+        font-weight: Theme.font-weight-strong;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.dismiss;
+        label: @tr("Close");
+        shortcut: "Esc";
+        clicked => { root.close(); }
+    }
+}
+
+// Info panel (I / Alt+Enter): file, image/video, camera and location facts.
+export component InfoPanel inherits Rectangle {
+    in property <[InfoSection]> sections;
+    in property <string> gps;            // "52.37° N, 4.89° E", empty when the file has none
+    callback close();
+    callback copy-text(string);
+    width: Theme.panel-width;
+    background: Theme.panel-background;
+    accessible-role: groupbox;
+    accessible-label: @tr("Info");
+    // Swallow clicks between buttons so they don't reach the canvas below.
+    TouchArea { }
+    Rectangle { x: 0; width: Theme.border-width; background: Theme.bar-border; }
+    VerticalLayout {
+        PanelHeader { title: @tr("Info"); close => { root.close(); } }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-bottom: Theme.space-4;
+                spacing: Theme.space-1;
+                if root.sections.length == 0: Text {
+                    text: @tr("No details for this file.");
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                }
+                for section in root.sections: VerticalLayout {
+                    spacing: 2px;
+                    padding-top: Theme.space-3;
+                    accessible-role: groupbox;
+                    accessible-label: section.title;
+                    Text {
+                        text: section.title;
+                        color: Theme.text-dim;
+                        font-size: Theme.font-size-small;
+                        font-weight: Theme.font-weight-strong;
+                    }
+                    for row in section.rows: HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Text {
+                            text: row.label == "" ? row.value : row.label + ": " + row.value;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: row.label;
+                            accessible-value: row.value;
+                        }
+                    }
+                }
+                // GPS as plain coordinates with Copy (no map, brief §5.8).
+                if root.gps != "": VerticalLayout {
+                    spacing: 2px;
+                    padding-top: Theme.space-3;
+                    Text { text: @tr("Location"); color: Theme.text-dim; font-size: Theme.font-size-small; font-weight: Theme.font-weight-strong; }
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Text {
+                            text: root.gps;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            accessible-label: @tr("Location");
+                        }
+                        IconButton {
+                            icon: Icons.copy;
+                            label: @tr("Copy coordinates");
+                            clicked => { root.copy-text(root.gps); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The ⋯ More menu, drawn as a card under the button (backends A/C, photos) or filling the
+// side-panel slot (backend B, where a floating card would sit under the native video).
+export component MoreMenu inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    in property <bool> as-panel;
+    callback chosen(string);
+    callback close();
+
+    width: Theme.panel-width;
+    height: root.as-panel ? 0px : rows.preferred-height + 2 * Theme.space-1;
+    background: root.as-panel ? Theme.panel-background : Theme.menu-background;
+    border-radius: root.as-panel ? 0px : Theme.radius;
+    border-width: Theme.flat || root.as-panel ? Theme.border-width : 1px;
+    border-color: Theme.bar-border;
+    drop-shadow-blur: root.as-panel ? 0px : Theme.shadow-blur;
+    drop-shadow-offset-y: Theme.shadow-offset;
+    drop-shadow-color: root.as-panel ? transparent : Theme.shadow;
+    accessible-role: list;
+    accessible-label: @tr("More options");
+
+    VerticalLayout {
+        padding: Theme.space-1;
+        if root.as-panel: PanelHeader { title: @tr("More"); close => { root.close(); } }
+        rows := VerticalLayout {
+            for entry in root.entries: VerticalLayout {
+                if entry.separator-before: Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.bar-border; } }
+                MenuRow {
+                    entry: entry;
+                    clicked => { root.chosen(entry.command); }
+                }
+            }
+        }
+        if root.as-panel: Rectangle { vertical-stretch: 1; }
+    }
+}

@@ -1,0 +1,192 @@
+// The Settings page (UI_SPEC §3.10, D16): full window, left navigation, one section at a
+// time. Every control sends `changed(key, value)`; keys and values are those of
+// kinora_core::settings_ui, which validates them.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton, TextButton, Toggle, ChoiceRow, Choice, Card, FocusRing } from "widgets.slint";
+import { SettingRow, PerformanceCard } from "types.slint";
+
+// A label (+ optional help line) on the left, the control on the right.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> help;
+    spacing: Theme.space-4;
+    padding-top: Theme.space-2;
+    padding-bottom: Theme.space-2;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text { text: root.label; color: Theme.text; wrap: word-wrap; }
+        if root.help != "": Text { text: root.help; color: Theme.text-dim; font-size: Theme.font-size-small; wrap: word-wrap; }
+    }
+    @children
+}
+
+component SectionTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 36px;
+    background: touch.has-hover ? Theme.button-hover : root.selected ? Theme.toggle-on : transparent;
+    border-radius: Theme.radius-small;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    // Selection marker: 4-px bar (no sliding animation, same in Lite).
+    Rectangle { x: 0; width: 4px; height: 16px; y: (parent.height - self.height) / 2; background: root.selected ? Theme.accent : transparent; border-radius: 2px; }
+    Text {
+        x: Theme.space-4;
+        text: root.text;
+        color: Theme.text;
+        font-weight: root.selected ? Theme.font-weight-strong : 400;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <[SettingRow]> rows;
+    in property <PerformanceCard> performance;
+    in property <string> version;
+    in property <string> diagnostics;    // versions, tier, renderer, backend (no network)
+    in property <string> restart-note;   // shown after a change that needs a restart
+    in-out property <int> section: 0;
+    callback changed(string, string);
+    callback back();
+    callback action(string);             // "reset", "notices", "diagnostics"
+
+    background: Theme.panel-background;
+    accessible-role: groupbox;
+    accessible-label: @tr("Settings");
+
+
+    // From the window (computing it from our own width would loop through the layout).
+    in property <bool> narrow;
+    property <[string]> sections: [@tr("General"), @tr("Viewing"), @tr("Video"), @tr("Performance"), @tr("About")];
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: Theme.bar-height;
+            background: Theme.bar-solid;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bar-border; }
+            HorizontalLayout {
+                padding-left: Theme.space-2;
+                padding-top: (Theme.bar-height - Theme.button-height) / 2;
+                padding-bottom: (Theme.bar-height - Theme.button-height) / 2;
+                spacing: Theme.space-2;
+                IconButton { icon: Icons.arrow-left; label: @tr("Back"); shortcut: "Esc"; clicked => { root.back(); } }
+                Text { text: @tr("Settings"); color: Theme.text; font-size: Theme.font-size-title; font-weight: Theme.font-weight-strong; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                if root.restart-note != "": Text { text: root.restart-note; color: Theme.warning; vertical-alignment: center; }
+                Rectangle { width: Theme.space-4; }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // Navigation (a column; a row of tabs when narrow).
+            VerticalLayout {
+                width: root.narrow ? 150px : 220px;
+                padding: Theme.space-3;
+                spacing: Theme.space-1;
+                accessible-role: tab-list;
+                accessible-label: @tr("Settings sections");
+                for name[i] in root.sections: SectionTab {
+                    text: name;
+                    selected: root.section == i;
+                    clicked => { root.section = i; }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+            Rectangle { width: 1px; background: Theme.bar-border; }
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: self.width;
+                content-height: content.preferred-height;
+                content := VerticalLayout {
+                    padding: Theme.space-6;
+                    spacing: Theme.space-1;
+                    Text {
+                        text: root.sections[root.section];
+                        color: Theme.text;
+                        font-size: Theme.font-size-display;
+                        font-weight: Theme.font-weight-strong;
+                    }
+                    Rectangle { height: Theme.space-3; }
+
+                    // --- Performance ---
+                    if root.section == 3: VerticalLayout {
+                        spacing: Theme.space-2;
+                        Card {
+                            height: card.preferred-height;
+                            accessible-role: groupbox;
+                            accessible-label: root.performance.title;
+                            accessible-description: root.performance.detail;
+                            card := HorizontalLayout {
+                                padding: Theme.space-4;
+                                spacing: Theme.space-4;
+                                Image { source: Icons.gauge; width: 32px; height: 32px; colorize: Theme.accent; }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    Text { text: root.performance.title; color: Theme.text; font-size: Theme.font-size-title; font-weight: Theme.font-weight-strong; wrap: word-wrap; }
+                                    Text { text: root.performance.detail; color: Theme.text; wrap: word-wrap; }
+                                    Text { text: root.performance.facts; color: Theme.text-dim; font-size: Theme.font-size-small; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                    // Rows of the current section (Performance: below the tier card).
+                    // One wrapper with no spacing: rows of hidden sections take no room.
+                    VerticalLayout {
+                      spacing: 0px;
+                      for row in root.rows: VerticalLayout {
+                        if row.section == root.section: Row {
+                            label: row.label;
+                            help: row.help;
+                            if row.kind == "toggle": Toggle {
+                                label: row.label;
+                                on: row.value == "on";
+                                toggled(on) => { root.changed(row.key, on ? "on" : "off"); }
+                            }
+                            if row.kind == "choice": ChoiceRow {
+                                label: row.label;
+                                choices: row.choices;
+                                selected: row.value;
+                                chosen(x) => { root.changed(row.key, x); }
+                            }
+                        }
+                      }
+                    }
+                    if root.section == 3: HorizontalLayout {
+                            alignment: end;
+                            padding-top: Theme.space-4;
+                            TextButton { text: @tr("Reset all settings"); label: @tr("Reset all settings"); clicked => { root.action("reset"); } }
+                        }
+
+                    // --- About ---
+                    if root.section == 4: VerticalLayout {
+                        spacing: Theme.space-2;
+                        Text { text: "Kinora " + root.version; color: Theme.text; font-size: Theme.font-size-title; }
+                        Text { text: @tr("A fast, private photo and video viewer. No accounts, no cloud, no telemetry."); color: Theme.text; wrap: word-wrap; }
+                        Text { text: @tr("License: GNU General Public License v3.0 or later."); color: Theme.text-dim; wrap: word-wrap; }
+                        Text { text: @tr("Icons: Fluent UI System Icons (MIT)."); color: Theme.text-dim; wrap: word-wrap; }
+                        Rectangle { height: Theme.space-4; }
+                        Text { text: @tr("Diagnostics (for bug reports):"); color: Theme.text; }
+                        Text {
+                            text: root.diagnostics;
+                            wrap: word-wrap;
+                            color: Theme.text-dim;
+                            font-size: Theme.font-size-small;
+                            accessible-label: @tr("Diagnostics");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            TextButton { text: @tr("Copy diagnostics"); label: @tr("Copy diagnostics"); clicked => { root.action("copy-diagnostics"); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

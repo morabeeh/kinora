@@ -162,6 +162,19 @@ pub fn fraction(part: Option<f64>, whole: Option<f64>) -> f32 {
 /// Playback speeds offered in the speed menu (brief §5.5: 0.25×–2×).
 pub const SPEEDS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
+/// The next speed in [`SPEEDS`] up or down from `current` (`[` / `]` keys), clamped at the
+/// ends. A speed between two steps moves to the neighbouring step.
+#[must_use]
+pub fn step_speed(current: f64, up: bool) -> f64 {
+    let current = if current > 0.0 { current } else { 1.0 };
+    let next = if up {
+        SPEEDS.iter().copied().find(|s| *s > current + 1e-6)
+    } else {
+        SPEEDS.iter().rev().copied().find(|s| *s < current - 1e-6)
+    };
+    next.unwrap_or(if up { 2.0 } else { 0.25 })
+}
+
 /// `1.5×`-style label.
 #[must_use]
 pub fn speed_label(speed: f64) -> String {
@@ -173,6 +186,16 @@ pub fn speed_label(speed: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speed_steps() {
+        assert!((step_speed(1.0, true) - 1.25).abs() < 1e-9);
+        assert!((step_speed(1.0, false) - 0.75).abs() < 1e-9);
+        assert!((step_speed(2.0, true) - 2.0).abs() < 1e-9);
+        assert!((step_speed(0.25, false) - 0.25).abs() < 1e-9);
+        assert!((step_speed(1.1, true) - 1.25).abs() < 1e-9);
+        assert!((step_speed(0.0, true) - 1.25).abs() < 1e-9);
+    }
 
     const X11_GPU: Session = Session {
         hardware_gl_ui: true,

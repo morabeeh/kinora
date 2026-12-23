@@ -1,0 +1,64 @@
+// Data passed between Rust and the UI (C#: the view-model DTOs).
+
+// One filmstrip cell.
+export struct FilmItem {
+    thumb: image,
+    has-thumb: bool,
+    name: string,
+    video: bool,
+}
+
+// One "label: value" line of the info panel.
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
+// A titled group of rows in the info panel.
+export struct InfoSection {
+    title: string,
+    rows: [InfoRow],
+}
+
+// A recent file on the empty start screen.
+export struct RecentItem {
+    name: string,
+    folder: string,
+    path: string,
+    video: bool,
+}
+
+// One line of the shortcuts overlay.
+export struct ShortcutRow {
+    keys: string,
+    action: string,
+}
+
+export struct ShortcutGroup {
+    title: string,
+    rows: [ShortcutRow],
+}
+
+// One choice of a segmented control.
+export struct Choice {
+    label: string,
+    value: string,
+}
+
+// One row of the Settings page, built in Rust (chrome.rs) from kinora_core::settings_ui.
+// `kind` is "toggle" (value "on"/"off") or "choice" (value = one of `choices`).
+export struct SettingRow {
+    section: int,
+    key: string,
+    label: string,
+    help: string,
+    kind: string,
+    value: string,
+    choices: [Choice],
+}
+
+export struct PerformanceCard {
+    title: string,     // "Your PC: basic graphics"
+    detail: string,    // "Lite mode is on to keep things smooth."
+    facts: string,     // "2 cores · 3.8 GB RAM · Renderer: software"
+}

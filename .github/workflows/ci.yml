@@ -116,6 +116,27 @@ jobs:
         shell: bash
         run: ls -l target/release/kinora target/release/kinora.exe 2>/dev/null || true
 
+      # Windows and macOS: start the real app, draw the first pixel of a photo and quit
+      # (`--bench-startup`), with the default (Skia) renderer and with the CPU renderer.
+      # Fails if the app crashes or never renders.
+      - name: Start-up smoke test (Windows, macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          BIN=target/release/kinora; [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          for args in "" "--renderer=software"; do
+            echo "::group::kinora --bench-startup $args"
+            # Plain-bash watchdog (macOS has no `timeout`).
+            KINORA_CONFIG_DIR="$RUNNER_TEMP/kinora-$RANDOM" "$BIN" --bench-startup --new-window $args test_data/images/photo.jxl > startup.log 2>&1 &
+            pid=$!
+            for _ in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then kill $pid; cat startup.log; echo "kinora did not quit within 60 s"; exit 1; fi
+            wait $pid || { cat startup.log; echo "kinora failed"; exit 1; }
+            cat startup.log
+            grep -q "BENCH first pixel" startup.log || echo "::warning::no first-pixel line in the console log (GUI-subsystem build); exit code was 0"
+            echo "::endgroup::"
+          done
+
       # Runs the real app under a virtual X server with the CPU renderer: opens every test
       # image, navigates, zooms, rotates and quits with Ctrl+Q. Fails if it crashes.
       - name: Headless smoke test (Linux)
