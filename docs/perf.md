@@ -226,3 +226,14 @@ Tools: `kinora_bench` log lines `video first frame ms=…` (from the item becomi
 6. The "may stutter" hint fires for 2160p HEVC in Lite mode (software decoding). On this container it would not have been needed (0 drops), because `testsrc2` is easy to decode. Real 4K camera footage on a 2-core Celeron is much harder, so the heuristic stays as the brief describes. The hint also fires at run time if ≥ 30 decoder drops happen in the first 20 s.
 
 **Still pending (needs real hardware):** Mint PC (Intel iGPU: backend A vs B on X11, VA-API hardware decoding, Wayland session → A or C, audio output, `vo=gpu`); Windows (B with `gpu-next`/D3D11 and the Win32 child window, never run since Phase 1's spike; A on Skia); a real Lite PC (2 cores without AVX2: 1080p H.264 and the hint on real 4K files); macOS (A/C only, first build ever).
+
+## First CI builds on all three OSes (2026-12-23, GitHub Actions, release builds)
+The first time this branch (Phase 2 + 3) was built on Windows and macOS. Release binaries, without the libmpv/libheif DLLs:
+
+| OS | Renderers compiled in | Binary | Budget | |
+|---|---|---|---|---|
+| Linux (ubuntu-24.04) | femtovg + software | **28.9 MB** (28,889,568 B) | 30 MB | ✅ |
+| Windows (windows-latest) | Skia + software | **34.9 MB** (34,889,216 B) | 40 MB with Skia | ✅ (Phase 2 estimate was ≈ 38 MB) |
+| macOS (macos-latest, arm64) | Skia + software | **25.2 MB** (25,160,768 B) | 40 MB with Skia | ✅ |
+
+fmt, clippy `-D warnings`, all tests and the release build pass on all three; the Linux job also passes both headless smoke tests (images; video with backends C and B). Windows CI used libmpv `mpv-dev-x86_64-20261210-git-afd386480c.7z` (SHA-256 `9F7CB0C5…875D3AF5`, full hash in the job log; Phase 8 must pin one). Fixes it took: two Unix-only test imports (`kinora_platform`), the Xlib parent-window arm compiled only off Windows (`c_ulong` is 32-bit there), and libheif's **libde265 HEVC decoder** missing from vcpkg's `libheif[core]` (the HEIC fixture failed; `docs/setup-windows.md` had the same gap). The app was **not run** on Windows or macOS in CI (no smoke test there): backend B's Win32 child window and the Skia path still need the owner's Windows check.
