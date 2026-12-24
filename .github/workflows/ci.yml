@@ -187,6 +187,22 @@ jobs:
           cargo xtask deb
           bash xtask/scripts/test-deb.sh target/packages/kinora_*_amd64.deb test_data/images smoke/deb
 
+      # Phase 8: the AppImage, from the same release binary. linuxdeploy and its AppImage
+      # plugin are pinned by release tag + SHA-256 in fetch-tools.sh. The test runs it through
+      # FUSE (libfuse2, as on Mint), checks the bundle, opens every test image, and checks that
+      # apps started through Open with / Show in folder / wallpaper don't inherit the bundle's
+      # environment; then it runs again in a fresh ubuntu:24.04 container without libmpv,
+      # libheif or FFmpeg installed.
+      - name: Package and test the AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2t64
+          bash packaging/appimage/fetch-tools.sh
+          cargo xtask appimage
+          ls -l target/packages/*.AppImage
+          KINORA_APPIMAGE_FUSE=1 bash xtask/scripts/test-appimage.sh target/packages/Kinora-*-x86_64.AppImage test_data smoke/appimage
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 bash xtask/scripts/test-appimage.sh --clean target/packages/Kinora-*-x86_64.AppImage test_data
+
       - name: Package and install-test the installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -254,6 +270,7 @@ jobs:
           name: packages-${{ matrix.os }}
           path: |
             target/packages/*.deb
+            target/packages/*.AppImage
             target/packages/*-setup.exe
             target/packages/*.dmg
           if-no-files-found: error
@@ -265,6 +282,82 @@ jobs:
           name: smoke-screenshots
           path: smoke
           if-no-files-found: ignore
+
+  # Phase 8: the Flatpak, built for real with flatpak-builder from packaging/flatpak/.
+  # Runtime, SDK and Rust come from Flathub; libmpv and libheif are built from pinned git
+  # commits (modules in the manifest); the crates are vendored by flatpak-cargo-generator
+  # (pinned commit + SHA-256), so the app itself builds offline as Flathub requires.
+  flatpak:
+    name: Flatpak (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder xvfb python3-venv
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: Third-party licence notices
+        run: cargo xtask licenses
+
+      - name: Vendored crate list (cargo-sources.json)
+        run: |
+          gen="$RUNNER_TEMP/flatpak-cargo-generator.py"
+          # To update, change the commit and the checksum together.
+          curl -fsSL -o "$gen" https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
+          echo "0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380  $gen" | sha256sum --check
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "aiohttp==3.14.5" "tomlkit==0.15.3"
+          "$RUNNER_TEMP/venv/bin/python" -I "$gen" Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+      - name: Cache flatpak-builder downloads and module builds
+        uses: actions/cache@v6
+        with:
+          path: .flatpak-builder
+          key: flatpak-${{ hashFiles('packaging/flatpak/io.github.morabeeh.Kinora.yml', 'Cargo.lock') }}
+          restore-keys: flatpak-
+
+      - name: Build the Flatpak
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
+            build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml
+          mkdir -p target/packages
+          flatpak build-bundle repo target/packages/kinora.flatpak io.github.morabeeh.Kinora \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          ls -l target/packages/kinora.flatpak
+
+      # Installs the bundle and starts the sandboxed app on a virtual X server: draws the
+      # first pixel of a JPEG XL and a HEIC (libheif + libde265 from the bundle) and quits.
+      - name: Install and start-up test the Flatpak
+        run: |
+          flatpak install --user -y --noninteractive target/packages/kinora.flatpak
+          flatpak info --user io.github.morabeeh.Kinora
+          for file in photo.jxl photo.heic; do
+            xvfb-run -a -s "-screen 0 1366x768x24" timeout 120 flatpak run --user \
+              io.github.morabeeh.Kinora --bench-startup --new-window --renderer=software \
+              "$PWD/test_data/images/$file" > flatpak.log 2>&1 || { cat flatpak.log; exit 1; }
+            cat flatpak.log
+            grep -q "BENCH first pixel" flatpak.log || { echo "no first pixel for $file"; exit 1; }
+            ! grep "decode failed" flatpak.log || { echo "$file did not decode"; exit 1; }
+          done
+          echo "PASS: the Flatpak installs, starts and renders JPEG XL and HEIC"
+
+      - name: Upload the Flatpak bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-flatpak
+          path: target/packages/kinora.flatpak
+          if-no-files-found: error
 
   deny:
     name: cargo-deny (licenses, advisories, sources)
