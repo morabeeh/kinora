@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const APP_ID: &str = "io.github.morabeeh.Kinora";
-/// Debian's library folder name for the AppImage's architecture (`/usr/lib/<this>/`).
+/// Debian's library folder name for the `AppImage`'s architecture (`/usr/lib/<this>/`).
 const MULTIARCH: &str = "x86_64-linux-gnu";
 const HICOLOR_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128, 256, 512];
 
