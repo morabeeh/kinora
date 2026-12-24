@@ -76,7 +76,7 @@ Packages will be attached to each release on the [GitHub releases page](https://
 - **Linux Mint / Ubuntu / Debian (`.deb`)**: download `kinora_<version>_amd64.deb`, then double-click it, or run
   `sudo apt install ./kinora_<version>_amd64.deb`. It pulls in libmpv and libheif from your distribution. Remove with `sudo apt remove kinora`.
 - **AppImage** (any recent Linux): download the `.AppImage`, make it executable (`chmod +x Kinora-*.AppImage`, or Properties → Permissions) and run it. An AppImage doesn't register itself with your desktop; to open photos with it from the file manager, use Settings → General → "Set Kinora as default viewer…".
-- **Flatpak**: a manifest is in [`packaging/flatpak/`](packaging/flatpak/); it is not built or published on Flathub yet.
+- **Flatpak**: the manifest in [`packaging/flatpak/`](packaging/flatpak/) builds and is tested in CI (a `.flatpak` bundle is attached to CI runs); it is not published on Flathub yet. Build it yourself with `flatpak-builder` as described in [packaging/README.md](packaging/README.md).
 - **Windows**: download `kinora-<version>-setup.exe` and run it. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info → Run anyway**. Kinora appears in "Open with" and Settings → Apps → Default apps, but never takes over your defaults. Uninstall from Settings → Apps.
 - **macOS (unsigned preview)**: open the `.dmg` and drag Kinora to Applications. The first time, right-click Kinora → **Open** (Gatekeeper warns about unsigned apps). For now it needs `brew install mpv libheif`.
 

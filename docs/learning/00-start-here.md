@@ -30,10 +30,13 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 24 | [Work off the UI thread, then update the UI](24-background-work-ui-continuation.md) | `await Task.Run(...)` on the dispatcher |
 | 25 | [A newest-request-wins worker](25-latest-wins-worker.md) | `Channel.CreateBounded(1, DropOldest)` |
 | 26 | [Packaging with `cargo xtask`](26-xtask-packaging.md) | MSBuild targets / a `dotnet` tool |
+| 27 | [Fuzzing with cargo-fuzz](27-fuzzing.md) | SharpFuzz / AFL for .NET |
+| 29 | [`OsString` and a child process's environment](29-osstring-and-child-env.md) | `ProcessStartInfo.Environment` |
 | 30 | [Scoped threads and a cancel flag](30-scoped-threads.md) | `Parallel.For`, `CancellationToken` |
 | 31 | [Drop guards and the atomic save](31-drop-guards-atomic-save.md) | `using` / `finally`, `File.Replace` |
 | 32 | [Parsing binary formats safely](32-byte-parsing.md) | `ReadOnlySpan<byte>` + `BinaryPrimitives` |
 | 33 | [`Copy` value types and snapshot undo](33-copy-snapshots-undo.md) | `readonly record struct` + `with` |
+| 34 | [Accessibility properties in Slint](34-slint-accessibility.md) | WPF `AutomationProperties` |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.

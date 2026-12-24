@@ -33,14 +33,19 @@ The first release: a fast, calm photo and video viewer for Linux (Mint 22 first)
 - Keyboard-only use, accessible names, reduce motion; high contrast on Windows.
 
 ### Packages
-- Linux `.deb`, Windows installer (bundles libmpv and libheif as separate libraries), macOS `.app`/`.dmg` (unsigned preview; full support in v1.1), Flatpak manifest (not built yet), AppImage (added in Phase 8); Kinora's own app icon.
+- Linux `.deb`, Windows installer (bundles libmpv and libheif as separate libraries), macOS `.app`/`.dmg` (unsigned preview; full support in v1.1), AppImage, Flatpak (built and tested in CI; not on Flathub yet); Kinora's own app icon.
 
 ### Documentation
 - README with screenshots, user guide (`docs/user-guide.md`), `CONTRIBUTING.md`, issue and pull-request templates.
 
 ### Phase 8 hardening
-<!-- PLACEHOLDER for the orchestrator: fuzzing, memory-leak checks, performance re-measure, accessibility audit, AppImage, fixes found during hardening. -->
-- _(to be filled in)_
+- **Fuzzing**: a cargo-fuzz crate (`fuzz/`, outside the workspace, nightly) with 10 targets — image decode, sniffing, EXIF, `.desktop` and `mimeapps.list` parsing, the edit metadata/JPEG/TIFF/PNG parsers and a lossless-rotation round trip — a synthetic seed corpus, a corrupted-file corpus (`test_data/corrupt/`) and a short fuzz smoke workflow (`.github/workflows/fuzz.yml`).
+- Fixed (found by fuzzing): a tiny WebP file whose metadata chunk claims gigabytes no longer makes Kinora try to allocate them (the picture still shows); a lossless JPEG rotation always starts from the orientation the viewer showed; a photo can no longer show a different orientation at different zoom levels.
+- **Windows**: Kinora starts and shows photos even where the video library can't load (libmpv is loaded on first use and checked first); the installer now ships the Khronos Vulkan loader (without it, libmpv couldn't load on PCs without a GPU driver, e.g. VMs and the Basic Display Adapter) and the Visual C++ runtime; the installed app is tested in CI on Windows Server 2022 (no Vulkan driver) and 2025.
+- **AppImage** (`cargo xtask appimage`) with libmpv/libheif bundled as separate libraries, tested on a clean Ubuntu 24.04; programs started from the AppImage ("Open with", wallpaper tools) get the desktop's original environment. The **Flatpak** manifest now builds and is tested in CI (not on Flathub yet).
+- **Accessibility**: the accessibility tree is now checked in the cloud (`xtask/scripts/headless-a11y.sh`, AT-SPI); keyboard focus moves into Settings and its section tabs; seek bar, volume, transport chips and the stutter-hint buttons are focusable; controls hidden behind Settings or edit mode leave the Tab order; several screen-reader names and values fixed. Audit: `docs/accessibility-audit.md`.
+- **Docs**: README with our own screenshots, user guide, CONTRIBUTING, issue and pull-request templates.
+- Known issues: Tab doesn't reach every top-bar/transport button in the real app (shortcuts work; investigated as a possible Slint runtime bug); a damaged AVIF file can abort Kinora inside the third-party AV1 decoder (rav1d 1.1.0; owner decision pending, see `fuzz/README.md`).
 
 ## [Unreleased]
 
