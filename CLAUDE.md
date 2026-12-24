@@ -10,7 +10,8 @@ Full spec: `PROJECT_BRIEF.md` (read it when starting a session). This file is th
 **Phase 4 (UI polish) implemented on the same branch (2026-12-23)**: spec `docs/design/UI_SPEC.md` (not reviewed by the owner yet: they asked to proceed without waiting, so its recommendations D1–D16 were adopted as defaults; D17 decided: Skia on Windows), tested on Linux in the cloud and start-up tested on Windows/macOS CI (`docs/perf.md` Phase 4, `docs/manual-tests/phase4.md`). Linux binary 31.4 MB, inside the 32 MB budget (owner 2026-12-24). Windows default renderer: Skia with software fallback (owner 2026-12-24, D17).
 **Owner (2026-12-23): continue with Phases 5, 6 and 7 without waiting for approval**, in follow-on sessions; parallel sessions only for independent work on separate branches.
 **Phase 5 (file actions & OS integration) implemented on the same branch (2026-12-24)**, tested on Linux in the cloud incl. simulated Lite (`xtask/scripts/headless-file-actions.sh`), Windows shell/Recycle Bin/registry unit-tested in CI (`docs/perf.md` Phase 5, `docs/manual-tests/phase5.md`). The parallel `kinora_edit` library (branch `claude/kinora-edit-lib`) is merged. Owner decisions (2026-12-24): Linux budget 32 MB, Windows default renderer Skia (D17). Open: Linux binary size vs 32 MB (Phase 5 perf proposal).
-**Phase 6 (edit mode UI on `kinora_edit`) implemented on the same branch (2026-12-24)**, tested on Linux in the cloud incl. simulated Lite (`xtask/scripts/headless-edit.sh`; `docs/perf.md` Phase 6, `docs/manual-tests/phase6.md`). Linux binary 33.44 MB (owner decision open). **Next: `docs/HANDOFF-phase7.md`.**
+**Phase 6 (edit mode UI on `kinora_edit`) implemented on the same branch (2026-12-24)**, tested on Linux in the cloud incl. simulated Lite (`xtask/scripts/headless-edit.sh`; `docs/perf.md` Phase 6, `docs/manual-tests/phase6.md`). Linux binary 33.44 MB (owner decision open).
+**Phase 7 (packaging) implemented on the same branch (2026-12-24)**: `.deb` (`cargo xtask deb`), Windows NSIS installer (pinned libmpv + SHA-256), macOS `.app`/`.dmg` (unsigned), Flatpak manifest (unbuilt), own app icon (`cargo xtask icons`); packages built and install-tested in CI (`packaging/README.md`, `docs/manual-tests/phase7.md`). No AppImage yet. **Next: Phase 8, only after the owner's go — `docs/HANDOFF-phase8.md`** (open decisions listed there).
 Key Phase 1 results: Windows UI = Skia GPU → software fallback (FemtoVG stutters on Intel); Windows video = mpv child window (backend B), `vo=gpu`+`profile=fast` without a GPU; AVIF = avif-decode/rav1d (needs NASM); see `docs/perf.md`.
 
 ## Owner & decisions (2026-10-14)
@@ -24,6 +25,7 @@ cargo run -p kinora_app                    # run (binary name: kinora)
 $env:SLINT_BACKEND="winit-software"        # PowerShell: force the CPU renderer (bash: SLINT_BACKEND=winit-software)
 cargo xtask check-all                      # fmt --check + clippy -D warnings + tests + cargo deny
 cargo xtask licenses                       # regenerate THIRD_PARTY_NOTICES.md
+cargo xtask icons | deb | macos-app        # packaging (Phase 7, packaging/README.md)
 cargo test -p kinora_core                  # one crate
 ```
 
