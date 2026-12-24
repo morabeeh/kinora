@@ -115,6 +115,7 @@ fn with_image_crate(format: Format, request: &Request<'_>) -> Result<Decoded, De
     let mut decoder = reader.into_decoder().map_err(image_error)?;
     let (w, h) = image::ImageDecoder::dimensions(&decoder);
     check_size(w, h, request.max_bytes)?;
+    check_peak(&decoder, w, h, request.max_bytes)?;
     let orientation = image::ImageDecoder::orientation(&mut decoder)
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let icc = image::ImageDecoder::icc_profile(&mut decoder)
@@ -149,6 +150,45 @@ fn with_image_crate(format: Format, request: &Request<'_>) -> Result<Decoded, De
     }
     let size = (rgba.width, rgba.height);
     Ok(finish(rgba, format, size, frames))
+}
+
+/// `check_size` counts the RGBA8 result (4 B/px), but the decoder's own buffer comes first:
+/// 8 B/px for 16-bit RGBA, 16 B/px for float, plus a 16 B/px float copy in `tone_map`.
+/// A 16-bit 16000² PNG under a 1.5 GB budget allocated 2 GB + 1 GB and the app aborted on
+/// the failed allocation (DEC-21). The peak may use up to twice the budget, the same head
+/// room `max_alloc` already gives the decoders.
+fn check_peak(
+    decoder: &impl image::ImageDecoder,
+    w: u32,
+    h: u32,
+    max_bytes: u64,
+) -> Result<(), DecodeError> {
+    use image::ColorType as C;
+    let pixels = u64::from(w).saturating_mul(u64::from(h));
+    let colour = decoder.color_type();
+    // An RGBA8 buffer is moved into the result; anything else is converted into a new one.
+    let rgba = if colour == C::Rgba8 {
+        0
+    } else {
+        pixels.saturating_mul(4)
+    };
+    let float_copy = if matches!(colour, C::Rgb32F | C::Rgba32F) {
+        pixels.saturating_mul(16)
+    } else {
+        0
+    };
+    let peak = decoder
+        .total_bytes()
+        .saturating_add(rgba)
+        .saturating_add(float_copy);
+    if peak > max_bytes.saturating_mul(2) {
+        tracing::info!(peak, max_bytes, "decode would need too much memory");
+        return Err(DecodeError::TooLarge {
+            width: w,
+            height: h,
+        });
+    }
+    Ok(())
 }
 
 /// HDR/EXR hold linear light values that can exceed 1.0. Reinhard tone mapping plus the

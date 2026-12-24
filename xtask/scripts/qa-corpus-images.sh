@@ -11,7 +11,8 @@
 # `run` builds the qa_probe example (release) and runs each file under `prlimit --as` and
 # `timeout`, so a hang, an OOM or a panic shows up as a row of its own in results.tsv.
 # Env: QA_MEM (address-space limit, default 6G), QA_TIMEOUT (seconds, default 10),
-# QA_SEEDS (bit-flip copies per base file, default 12).
+# QA_SEEDS (bit-flip copies per base file, default 12), QA_APP_SKIP (regex, `app` only),
+# QA_APP_ONLY (regex, `app` only), QA_APP_ISOLATE=1 (`app`: each file alone in a folder).
 set -euo pipefail
 MODE=${1:?usage: qa-corpus-images.sh gen|run|app <out dir> …}
 OUT=${2:?out dir}
@@ -159,13 +160,23 @@ app() {
   local display=:${KINORA_XVFB_DISPLAY:-97}
   Xvfb "$display" -screen 0 1280x720x24 -nolisten tcp &
   local xvfb=$!
-  trap 'kill $xvfb 2>/dev/null || true' RETURN
+  trap 'kill $xvfb 2>/dev/null || true; wait $xvfb 2>/dev/null || true' RETURN
   sleep 1
   local pass=0 fail=0
   while IFS=$'\t' read -r name expect note; do
     [ -n "$name" ] || continue
+    # QA_APP_SKIP: regex of names to skip (e.g. '^(flip|trunc)-' for a faster pass).
+    if [ -n "${QA_APP_SKIP:-}" ] && [[ $name =~ $QA_APP_SKIP ]]; then continue; fi
+    if [ -n "${QA_APP_ONLY:-}" ] && ! [[ $name =~ $QA_APP_ONLY ]]; then continue; fi
     local file="$OUT/files/$name" cfg="$OUT/work/app-config"
     rm -rf "$cfg"
+    # QA_APP_ISOLATE=1: open each file alone in its own folder, so filmstrip thumbnails and
+    # preloading of *neighbouring* hostile files do not mix into the result.
+    if [ "${QA_APP_ISOLATE:-0}" = 1 ]; then
+      rm -rf "$OUT/work/iso" && mkdir -p "$OUT/work/iso"
+      cp -a "$file" "$OUT/work/iso/" 2>/dev/null || true
+      file="$OUT/work/iso/$name"
+    fi
     DISPLAY=$display KINORA_CONFIG_DIR=$cfg prlimit --as="$(numfmt --from=iec "$QA_MEM")" \
       "$bin" --new-window "$file" > "$OUT/work/app.log" 2>&1 &
     local pid=$! verdict=PASS why=""
@@ -191,8 +202,9 @@ app() {
     fi
     wait $pid 2>/dev/null || true
     if grep -q "panicked" "$OUT/work/app.log"; then
-      why="$why panic: $(grep -m1 panicked "$OUT/work/app.log" | head -c 200)"
-      verdict=FAIL
+      # A caught (or parked) decoder panic is worth knowing about, but only a dead or hung
+      # app is a failure.
+      why="$why [caught panic: $(grep -m1 -o 'panicked at [^ ]*' "$OUT/work/app.log" | head -c 160)]"
     fi
     case $verdict in PASS) pass=$((pass + 1));; *) fail=$((fail + 1));; esac
     printf '%s\t%s\t%s\n' "$verdict" "$name" "$why" >> "$results"

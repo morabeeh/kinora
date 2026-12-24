@@ -358,3 +358,27 @@ fn huge_exif_thumbnail_is_not_decoded() {
         started.elapsed()
     );
 }
+
+/// DEC-21: the budget counted 4 B/px, but a 16-bit RGBA PNG needs 8 B/px first (+ 4 for
+/// the result): a 16000² one allocated 3 GB under a 1.5 GB budget and the app aborted.
+#[test]
+fn sixteen_bit_peak_memory_is_counted() {
+    let img = image::Rgba::<u16>([65535, 0, 0, 65535]);
+    let buf = image::ImageBuffer::from_pixel(100, 100, img);
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba16(buf)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    // RGBA8 result 40 KB fits 50 KB, but 80 KB (16-bit) + 40 KB = 120 KB > 2 × 50 KB.
+    let err = decode(&Request::new(&png).max_bytes(50_000)).unwrap_err();
+    assert_eq!(
+        err,
+        DecodeError::TooLarge {
+            width: 100,
+            height: 100
+        }
+    );
+    // With room for the peak it decodes as before.
+    let d = decode(&Request::new(&png).max_bytes(60_000)).unwrap();
+    assert_eq!(px(&d, 1, 1), [255, 0, 0, 255]);
+}
