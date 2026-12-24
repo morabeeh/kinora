@@ -329,8 +329,17 @@ jobs:
 
       - name: Build the Flatpak
         run: |
-          flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
-            build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml
+          # --disable-rofiles-fuse: the host's appstreamcli compose fails with
+          # "file-read-error" on flatpak-builder's rofiles-fuse overlay (Ubuntu 24.04).
+          if ! flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
+            --disable-rofiles-fuse build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml; then
+            # Show why AppStream compose rejected the metadata, if that's what failed.
+            [ -d build-dir/files ] && appstreamcli compose --verbose --prefix=/ \
+              --components=io.github.morabeeh.Kinora --result-root="$RUNNER_TEMP/compose" \
+              --origin=flatpak build-dir/files || true
+            find "$RUNNER_TEMP/compose" -name '*.yml*' -exec sh -c 'zcat -f "$1"' _ {} \; 2>/dev/null | head -80 || true
+            exit 1
+          fi
           mkdir -p target/packages
           flatpak build-bundle repo target/packages/kinora.flatpak io.github.morabeeh.Kinora \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
