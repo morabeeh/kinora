@@ -86,6 +86,10 @@ fn debounce(
         let mut paths = BTreeSet::new();
         let mut rescan = false;
         let mut take = |event: notify::Result<notify::Event>| match event {
+            // Opening or reading a file (inotify `IN_OPEN`/`IN_ACCESS`/`IN_CLOSE_NOWRITE`)
+            // changes nothing. Our own decoder reads would otherwise come back as
+            // "modified" and make the viewer decode the file again, forever (Phase 8).
+            Ok(event) if event.kind.is_access() => {}
             Ok(event) => {
                 rescan |= event.need_rescan();
                 // Only direct children: a non-recursive watch can still report the folder.
@@ -147,6 +151,35 @@ mod tests {
             panic!("expected paths");
         };
         assert_eq!(paths, [b]);
+        drop(watcher);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reading_a_file_is_not_a_change() {
+        let dir = std::env::temp_dir().join(format!("kinora-watch-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, b"jpeg").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let watcher = FolderWatcher::start(&dir, move |c| {
+            let _ = tx.send(c);
+        })
+        .unwrap();
+        // What a decode does: open, read, close (repeatedly).
+        for _ in 0..3 {
+            assert_eq!(std::fs::read(&photo).unwrap(), b"jpeg");
+        }
+        let quiet = QUIET * 4;
+        assert_eq!(rx.recv_timeout(quiet), Err(mpsc::RecvTimeoutError::Timeout));
+        // A real change is still reported.
+        std::fs::write(&photo, b"jpeg2").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Change::Paths(vec![photo])
+        );
         drop(watcher);
         std::fs::remove_dir_all(dir).unwrap();
     }
