@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { IconButton, ButtonRow, ToolButton } from "widgets.slint";
+import { IconButton, ButtonRow, ToolButton, FocusRing } from "widgets.slint";
 import { Icons } from "icons.slint";
 
 // One entry of a track or speed menu. `command` is sent back to Rust as-is.
@@ -11,19 +11,32 @@ export struct MenuItem {
 
 // One choice in the inline menu row (tracks, speed). Inline rather than a pop-up: with
 // backend B the native video window would cover a pop-up drawn over it.
-component Chip inherits Rectangle {
+// Focusable with Tab (Enter/Space picks it); a click doesn't show the focus ring.
+component Chip inherits FocusScope {
     in property <MenuItem> item;
     callback chosen(string);
     height: 28px;
     min-width: label.preferred-width + 2 * Theme.space-3;
-    border-radius: Theme.radius-small;
-    border-width: 1px;
-    border-color: root.item.selected ? Theme.accent : Theme.bar-border;
-    background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    focus-on-click: false;
     accessible-role: button;
     accessible-label: root.item.label;
+    accessible-checkable: root.item.selected;
     accessible-checked: root.item.selected;
     accessible-action-default => { root.chosen(root.item.command); }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.chosen(root.item.command);
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        border-radius: Theme.radius-small;
+        border-width: 1px;
+        border-color: root.item.selected ? Theme.accent : Theme.bar-border;
+        background: touch.pressed ? Theme.button-pressed : touch.has-hover ? Theme.button-hover : transparent;
+    }
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
     label := Text {
         text: root.item.label;
         color: root.item.selected ? Theme.accent : Theme.text;
@@ -34,7 +47,8 @@ component Chip inherits Rectangle {
 }
 
 // Seek bar: click-to-seek, drag-scrub, buffered range and a hover time tooltip.
-component SeekBar inherits Rectangle {
+// Keyboard (when focused with Tab): ←/→ seek by 5 %.
+component SeekBar inherits FocusScope {
     in property <float> progress;   // 0..1
     in property <float> buffered;   // 0..1
     in property <string> hover-label;
@@ -49,7 +63,14 @@ component SeekBar inherits Rectangle {
     accessible-value-maximum: 100;
     accessible-action-increment => { root.seek(min(1.0, root.progress + 0.05)); }
     accessible-action-decrement => { root.seek(max(0.0, root.progress - 0.05)); }
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow) { root.seek(min(1.0, root.progress + 0.05)); return accept; }
+        if (event.text == Key.LeftArrow) { root.seek(max(0.0, root.progress - 0.05)); return accept; }
+        reject
+    }
 
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
     track := Rectangle {
         y: (parent.height - self.height) / 2;
         height: touch.has-hover || touch.pressed ? 6px : 4px;
@@ -90,14 +111,21 @@ component SeekBar inherits Rectangle {
 }
 
 // Volume: a small horizontal slider plus the mute button next to it.
-component VolumeSlider inherits Rectangle {
+// Keyboard (when focused with Tab): ←/→ by 5 %.
+component VolumeSlider inherits FocusScope {
     in property <float> value; // 0..1
     callback changed-to(float);
     width: 80px;
     height: 20px;
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow) { root.changed-to(min(1.0, root.value + 0.05)); return accept; }
+        if (event.text == Key.LeftArrow) { root.changed-to(max(0.0, root.value - 0.05)); return accept; }
+        reject
+    }
     accessible-role: slider;
     accessible-label: @tr("Volume");
-    accessible-value: round(root.value * 100);
+    accessible-value: @tr("{} %", round(root.value * 100));
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
     accessible-action-increment => { root.changed-to(min(1.0, root.value + 0.05)); }
@@ -115,6 +143,7 @@ component VolumeSlider inherits Rectangle {
         }
         moved => { if (self.pressed) { root.changed-to(clamp(self.mouse-x / root.width, 0, 1)); } }
     }
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
 }
 
 // The video transport bar (brief §5.5). Overlaid at the bottom for backends A/C,
@@ -196,7 +225,7 @@ export component TransportBar inherits Rectangle {
         }
         HorizontalLayout {
             spacing: Theme.space-3;
-            Text { text: root.elapsed; color: Theme.text; vertical-alignment: center; min-width: 44px; accessible-label: @tr("Elapsed"); }
+            Text { text: root.elapsed; color: Theme.text; vertical-alignment: center; min-width: 44px; accessible-label: @tr("Elapsed"); accessible-value: root.elapsed; }
             SeekBar {
                 horizontal-stretch: 1;
                 progress: root.progress;
@@ -206,7 +235,7 @@ export component TransportBar inherits Rectangle {
                 seek(f) => { root.seek(f); }
                 hover(f) => { root.hover(f); }
             }
-            Text { text: root.total; color: Theme.text-dim; vertical-alignment: center; min-width: 44px; horizontal-alignment: right; accessible-label: @tr("Duration"); }
+            Text { text: root.total; color: Theme.text-dim; vertical-alignment: center; min-width: 44px; horizontal-alignment: right; accessible-label: @tr("Duration"); accessible-value: root.total; }
         }
         HorizontalLayout {
             spacing: Theme.space-1;
@@ -228,13 +257,17 @@ export component TransportBar inherits Rectangle {
                 spacing: Theme.space-1;
                 property <ToolButton> mute: { icon: root.muted || root.volume == 0 ? Icons.speaker-mute : Icons.speaker-2,
                     label: root.muted ? @tr("Unmute") : @tr("Mute"), shortcut: "M", command: "mute", checkable: true, checked: root.muted };
-                property <ToolButton> speed: { icon: Icons.top-speed, text: root.speed-label, label: @tr("Playback speed"), shortcut: "[ ]", command: "menu:speed" };
+                property <ToolButton> speed: { icon: Icons.top-speed, text: root.speed-label, label: @tr("Playback speed"), shortcut: "[ ]", command: "menu:speed",
+                    expandable: true, expanded: root.open-menu == "speed" };
                 property <ToolButton> loop: { icon: root.looping ? Icons.arrow-repeat-all-filled : Icons.arrow-repeat-all-off,
                     label: @tr("Loop this video"), command: "loop", checkable: true, checked: root.looping };
-                property <ToolButton> subs: { icon: Icons.closed-caption, label: @tr("Subtitles"), shortcut: "V", command: "menu:subtitles", disabled: root.subtitle-items.length <= 1 };
-                property <ToolButton> audio: { icon: Icons.music-note-2, label: @tr("Audio track"), shortcut: "A", command: "menu:audio", disabled: root.audio-items.length <= 1 };
+                property <ToolButton> subs: { icon: Icons.closed-caption, label: @tr("Subtitles"), shortcut: "V", command: "menu:subtitles", disabled: root.subtitle-items.length <= 1,
+                    expandable: true, expanded: root.open-menu == "subtitles" };
+                property <ToolButton> audio: { icon: Icons.music-note-2, label: @tr("Audio track"), shortcut: "A", command: "menu:audio", disabled: root.audio-items.length <= 1,
+                    expandable: true, expanded: root.open-menu == "audio" };
                 property <ToolButton> frame: { icon: Icons.camera, label: @tr("Save current frame as image"), shortcut: "S", command: "screenshot" };
-                property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More playback options"), command: "menu:more" };
+                property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More playback options"), command: "menu:more",
+                    expandable: true, expanded: root.open-menu == "more" };
                 property <ToolButton> full: { icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
                     label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
                 ButtonRow {

@@ -3,6 +3,45 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] — unreleased
+
+The first release: a fast, calm photo and video viewer for Linux (Mint 22 first) and Windows, with an unsigned macOS preview. No AI, no cloud, no accounts, no ads, no telemetry, no network access. The phase-by-phase history is below.
+
+### Viewing
+- Opens a photo or video and lists its whole folder: arrow keys, PageUp/PageDown, Home/End, mouse buttons 4/5, touchpad swipe, edge arrows and a filmstrip with thumbnails. Natural sort by name, date modified, date taken, size or type; optional wrap-around; the list follows changes made by other programs.
+- Fast next/previous thanks to decoding ahead; very large photos appear screen-sized first.
+- Zoom (wheel, Ctrl + wheel, +/−, slider, fit, 100 % actual pixels, double-click) and pan; HiDPI-correct; view rotation.
+- Formats: JPEG, PNG/APNG, GIF, WebP, HEIC/HEIF, AVIF, JPEG XL, TIFF, BMP, ICO, TGA, PNM, QOI, DDS, HDR, OpenEXR, SVG — recognised by content; EXIF orientation, colour profiles converted to sRGB, animations with play/pause and frame stepping, HDR tone-mapped. Broken files show a calm error card instead of crashing.
+- Info panel with file, image, camera (lens, exposure, ISO, flash), date taken and GPS; video codec facts.
+- Full screen, slideshow (interval, random order, videos to the end), start screen with recent files, drag-and-drop, single window for new files, light/dark/system theme, keyboard shortcuts overlay (? / F1).
+
+### Video
+- Every format libmpv/FFmpeg plays (MP4, MKV, WebM, MOV, AVI, … with H.264, HEVC, AV1, VP9 …), in the same folder list as photos.
+- Transport bar: seek with hover time, skip back/forward, previous/next, play/pause, volume/mute, speed, loop, audio and subtitle tracks, save the current frame, full screen; matching keys.
+- Hardware decoding when available; three video outputs with automatic fallback; a non-blocking "may stutter — Open with VLC" hint for files too heavy for the PC.
+
+### File actions
+- Open with (installed apps, recent choices first, the system chooser), Show in folder, Move to Trash with Undo (never a permanent delete), Rename, Copy image, Copy file path, Set as wallpaper, Save as / Convert (JPEG, PNG, WebP; metadata kept).
+- "Set Kinora as default viewer…"; installing never takes over existing defaults.
+
+### Simple editing
+- Crop with aspect presets, rotate, flip, straighten; brightness, exposure, contrast, highlights, shadows, saturation, warmth with live preview; undo/redo; compare with the original.
+- Save a copy or Save over the original (asks first); atomic saves keep EXIF/XMP/ICC; lossless rotation for JPEG; HEIC/AVIF/JPEG XL/TIFF saved as a JPEG/PNG copy. Unsaved edits are never lost by accident.
+
+### Old hardware and accessibility
+- Automatic hardware tiers and Lite mode (solid colours, no animations, smaller caches, lighter video playback); GPU renderer with automatic fallback to the CPU renderer; every choice can be overridden in Settings → Performance.
+- Keyboard-only use, accessible names, reduce motion; high contrast on Windows.
+
+### Packages
+- Linux `.deb`, Windows installer (bundles libmpv and libheif as separate libraries), macOS `.app`/`.dmg` (unsigned preview; full support in v1.1), Flatpak manifest (not built yet), AppImage (added in Phase 8); Kinora's own app icon.
+
+### Documentation
+- README with screenshots, user guide (`docs/user-guide.md`), `CONTRIBUTING.md`, issue and pull-request templates.
+
+### Phase 8 hardening
+<!-- PLACEHOLDER for the orchestrator: fuzzing, memory-leak checks, performance re-measure, accessibility audit, AppImage, fixes found during hardening. -->
+- _(to be filled in)_
+
 ## [Unreleased]
 
 ### Owner decision (2026-12-24)

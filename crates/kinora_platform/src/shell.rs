@@ -159,7 +159,9 @@ mod imp {
 
     fn run(args: &[String]) -> Result<(), ShellError> {
         let (program, rest) = args.split_first().ok_or(ShellError::Unsupported)?;
-        let status = Command::new(program)
+        let mut command = Command::new(program);
+        crate::open_with::clean_child_env(&mut command);
+        let status = command
             .args(rest)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

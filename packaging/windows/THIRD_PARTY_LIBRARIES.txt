@@ -21,6 +21,17 @@ heif.dll — libheif (https://github.com/strukturag/libheif), HEIC/HEIF images
 libde265.dll — libde265 (https://github.com/strukturag/libde265), HEVC decoding for HEIC
   Licence: LGPL-3.0-or-later (licenses/libde265.txt). Built by vcpkg (x64-windows).
 
+vulkan-1.dll — the Khronos Vulkan loader (https://github.com/KhronosGroup/Vulkan-Loader),
+  needed by libmpv-2.dll; Windows itself only has it when a GPU driver installed it.
+  Build: from tag v1.4.372 (commit 624db06fcf3e47160a13aa9651601dc0f147c0dd) with
+         Vulkan-Headers v1.4.372, in Kinora's CI.
+  Licence: Apache-2.0 (licenses/vulkan-loader.txt).
+
+vcruntime140*.dll, msvcp140*.dll, concrt140.dll, vccorlib140.dll — the Microsoft Visual C++
+  runtime that kinora.exe and the libheif DLLs use, installed app-locally (the files
+  Microsoft lists as redistributable with Visual Studio), so no separate "Visual C++
+  Redistributable" installation is needed.
+
 Other DLLs in this folder come from the same vcpkg build of libheif (its dependencies);
 their licences are in the vcpkg ports (https://github.com/microsoft/vcpkg).
 

@@ -248,6 +248,44 @@ unsafe fn owned(ptr: *const c_char) -> Option<String> {
     )
 }
 
+/// The file name of libmpv on Windows (what the import library `mpv.lib` names).
+#[cfg(windows)]
+const LIBMPV_DLL: &str = "libmpv-2.dll";
+
+/// Windows: `kinora.exe` delay-loads libmpv (`/DELAYLOAD:libmpv-2.dll` in
+/// `kinora_app/build.rs`), so it starts even where libmpv or one of its own imports
+/// (`vulkan-1.dll` on PCs without a Vulkan driver) is missing. A failed delay-load would
+/// raise a structured exception at the first mpv call and kill the app, so the library is
+/// loaded here first, once, and a failure becomes [`VideoError::LibraryMissing`].
+/// `LoadLibraryExW` with no flags searches the same places as the delay-load helper.
+#[cfg(windows)]
+fn ensure_library() -> Result<(), VideoError> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryExW;
+    static PROBE: OnceLock<Result<(), String>> = OnceLock::new();
+    PROBE
+        .get_or_init(|| {
+            let name: Vec<u16> = LIBMPV_DLL
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call; no
+            // file handle is passed and the flags are 0 (the standard search order). The
+            // module stays loaded for the life of the process, as the delay-load helper
+            // would keep it.
+            let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), 0) };
+            if module.is_null() {
+                let err = std::io::Error::last_os_error();
+                tracing::warn!(%err, dll = LIBMPV_DLL, "libmpv can't be loaded; video is off");
+                Err(format!("{LIBMPV_DLL}: {err}"))
+            } else {
+                Ok(())
+            }
+        })
+        .clone()
+        .map_err(VideoError::LibraryMissing)
+}
+
 impl Player {
     /// Creates and initializes libmpv with Kinora's hardening options, then starts the
     /// event thread that calls `on_event`.
@@ -258,6 +296,9 @@ impl Player {
         options: &PlayerOptions,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Self, VideoError> {
+        // Elsewhere libmpv is linked normally (if it's missing, Kinora doesn't start).
+        #[cfg(windows)]
+        ensure_library()?;
         // SAFETY: no preconditions.
         let api = unsafe { ffi::mpv_client_api_version() };
         let major = api >> 16;

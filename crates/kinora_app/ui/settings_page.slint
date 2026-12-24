@@ -22,17 +22,29 @@ component Row inherits HorizontalLayout {
     @children
 }
 
-component SectionTab inherits Rectangle {
+// Focusable with Tab (Enter/Space opens the section); a click doesn't show the focus ring.
+component SectionTab inherits FocusScope {
     in property <string> text;
     in property <bool> selected;
     callback clicked();
     height: 36px;
-    background: touch.has-hover ? Theme.button-hover : root.selected ? Theme.toggle-on : transparent;
-    border-radius: Theme.radius-small;
+    focus-on-click: false;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        background: touch.has-hover ? Theme.button-hover : root.selected ? Theme.toggle-on : transparent;
+        border-radius: Theme.radius-small;
+    }
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
     // Selection marker: 4-px bar (no sliding animation, same in Lite).
     Rectangle { x: 0; width: 4px; height: 16px; y: (parent.height - self.height) / 2; background: root.selected ? Theme.accent : transparent; border-radius: 2px; }
     Text {
@@ -60,6 +72,15 @@ export component SettingsPage inherits Rectangle {
     background: Theme.panel-background;
     accessible-role: groupbox;
     accessible-label: @tr("Settings");
+
+    // Opening the page moves keyboard focus here (no ring): the next Tab is the Back button.
+    public function focus-start() { page-focus.focus(); }
+    page-focus := FocusScope {
+        width: 0px;
+        height: 0px;
+        accessible-role: groupbox;
+        accessible-label: @tr("Settings");
+    }
 
 
     // From the window (computing it from our own width would loop through the layout).
@@ -189,6 +210,7 @@ export component SettingsPage inherits Rectangle {
                             color: Theme.text-dim;
                             font-size: Theme.font-size-small;
                             accessible-label: @tr("Diagnostics");
+                            accessible-value: root.diagnostics;
                         }
                         HorizontalLayout {
                             alignment: start;
