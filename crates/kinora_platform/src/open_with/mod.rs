@@ -15,7 +15,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+mod win;
 
 use std::path::Path;
 
@@ -80,7 +80,7 @@ pub fn apps_for(file: &Path) -> AppList {
     }
     #[cfg(windows)]
     {
-        windows::apps_for(file)
+        win::apps_for(file)
     }
     #[cfg(target_os = "macos")]
     {
@@ -99,7 +99,7 @@ pub fn launch(id: &str, file: &Path) -> Result<(), OpenWithError> {
     }
     #[cfg(windows)]
     {
-        windows::launch(id, file)
+        win::launch(id, file)
     }
     #[cfg(target_os = "macos")]
     {
@@ -120,13 +120,19 @@ pub fn choose_other(file: &Path, parent: Option<u64>) -> Result<(), OpenWithErro
     }
     #[cfg(windows)]
     {
-        windows::choose_other(file, parent)
+        win::choose_other(file, parent)
     }
     #[cfg(target_os = "macos")]
     {
         let _ = (file, parent);
         Err(OpenWithError::Unsupported)
     }
+}
+
+/// Initialises COM on the calling thread until the returned guard drops (Windows).
+#[cfg(windows)]
+pub(crate) fn windows_com() -> win::Com {
+    win::Com::init()
 }
 
 /// Starts a program without a console and without waiting for it; a helper thread reaps

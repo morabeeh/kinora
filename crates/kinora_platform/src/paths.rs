@@ -15,6 +15,14 @@ pub fn config_dir() -> Option<PathBuf> {
         .or_else(|| dirs().map(|d| d.config_dir().to_path_buf()))
 }
 
+/// Folder for data Kinora keeps (the wallpaper copy). Under `KINORA_CONFIG_DIR` when set.
+#[must_use]
+pub fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("KINORA_CONFIG_DIR")
+        .map(|c| PathBuf::from(c).join("data"))
+        .or_else(|| dirs().map(|d| d.data_dir().to_path_buf()))
+}
+
 /// Folder for rotating log files.
 #[must_use]
 pub fn log_dir() -> Option<PathBuf> {
