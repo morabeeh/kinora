@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Phase 7 — packaging & distribution (packages built and install-tested in CI on Linux and Windows, built and started on macOS; owner check pending)
+- **App icon**: Kinora's own artwork (`packaging/icons/kinora.svg`: photo frame, sun, hills, play badge), rendered by `cargo xtask icons` to hicolor PNGs (16–512) + SVG, `.ico`, `.icns`, and the window icon.
+- **Linux `.deb`** (`cargo xtask deb`): binary, `.desktop` entry (identical to the app's own registration, unit-tested), AppStream metainfo, icons, copyright and third-party notices; `Depends` on libmpv2, libheif1 + the libde265 plugin and the dlopen'ed X11/Wayland/GL libraries, `libc6 (>= 2.39)` read from the binary.
+- **Windows installer** (NSIS): per-machine install, Start-menu entry, uninstaller, Apps & features entry, "Open with"/Default-apps registration under HKLM that never takes a default; bundles `libmpv-2.dll` (pinned build, SHA-256 checked), libheif/libde265 DLLs and their licences.
+- **macOS** (v1.1, unsigned): `Info.plist` with document types (rank Alternate), `cargo xtask macos-app` → `Kinora.app`; CI makes a `.dmg`.
+- **Flatpak** manifest (not built yet).
+- CI: `cargo-about` notices; `.deb` installed on the runner and checked (`desktop-file-validate`, `appstreamcli validate`, listed in `mimeinfo.cache`, not the default, the installed binary passes the smoke test, clean removal); the Windows installer is installed silently, the installed app opens JPEG XL and HEIC without the build-time DLL folders on `PATH`, then uninstalled; `Kinora.app` starts on the macOS runner; packages uploaded as artifacts.
+- Docs: `packaging/README.md`, `docs/manual-tests/phase7.md`, learning notes 26.
+
+#### Known issues
+- No AppImage yet; Flatpak not built; installers unsigned (SmartScreen/Gatekeeper warnings); the `.dmg` doesn't bundle libmpv/libheif (Homebrew needed).
+- The Phase 7 commit message accidentally contains `cargo xtask` help text (shell backticks); the commit's content is correct.
+
 ### Phase 6 — basic editing (implemented and tested on Linux in the cloud incl. simulated Lite; owner check pending)
 - **Edit mode** (E, Ctrl+E or the top-bar Edit button, photos only; UI_SPEC §3.8–3.9): edit bar (Back, Undo, Redo, Reset, Save, Save a copy; progress and Cancel while saving), preview canvas with the crop frame (dimmed outside, 8 handles, rule-of-thirds grid while dragging, "W × H px" below), side panel with **Crop** (aspect presets Free/Original/Square/4:3/3:2/16:9/9:16/4:5, rotate left/right, flip, straighten ±45°) and **Adjust** (brightness, exposure, contrast, highlights, shadows, saturation, warmth; double-click resets) tabs.
 - Live preview from a screen-sized proxy on its own thread (newest state wins); the full-resolution original loads in the background for saving.

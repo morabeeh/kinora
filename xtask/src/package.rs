@@ -254,15 +254,25 @@ fn walk_size(dir: &Path) -> u64 {
     })
 }
 
-#[cfg(unix)]
+/// Sets Unix permission bits (no-op elsewhere: Windows has no execute bit to set).
+#[cfg_attr(
+    not(unix),
+    allow(
+        clippy::unnecessary_wraps,
+        reason = "same signature on every OS; only Unix can fail here"
+    )
+)]
 fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(io("chmod"))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
-    Ok(())
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(io("chmod"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
 }
 
 /// `cargo xtask macos-app`: `target/packages/Kinora.app` (unsigned) from the release binary.
