@@ -208,20 +208,37 @@ mod tests {
     /// Digits, ASCII letters in both cases, separators, and the Unicode troublemakers:
     /// dotted/dotless i, sharp s, Kelvin sign, final sigma, Arabic-Indic and mathematical
     /// digits, a combining accent, emoji, an RTL mark and Hebrew.
-    const HOSTILE: &str =
-        "[0-9aAbB.\\-_ İıiIßẞ\u{212A}kΣσς٠١٢𝟘𝟙é\u{301}e😀\u{200F}\u{5d0}]{0,10}";
+    const HOSTILE: &str = "[0-9aAbB.\\-_ İıiIßẞ\u{212A}kΣσς٠١٢𝟘𝟙é\u{301}e😀\u{200F}\u{5d0}]{0,10}";
 
     #[test]
     fn hostile_names_sort_without_panicking() {
         let mut names = vec![
-            "", ".", "..hidden", ".hidden", "a", "A", "\u{212A}", "k", "K", "İstanbul",
-            "istanbul", "😀1", "😀01", "😀", "\u{5d0}\u{5d1}2.jpg", "\u{5d0}\u{5d1}10.jpg",
+            "",
+            ".",
+            "..hidden",
+            ".hidden",
+            "a",
+            "A",
+            "\u{212A}",
+            "k",
+            "K",
+            "İstanbul",
+            "istanbul",
+            "😀1",
+            "😀01",
+            "😀",
+            "\u{5d0}\u{5d1}2.jpg",
+            "\u{5d0}\u{5d1}10.jpg",
         ];
         let long = "x".repeat(4096) + "9";
         names.push(&long);
         names.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(names.first(), Some(&""));
-        assert!(names.windows(2).all(|w| natural_cmp(w[0], w[1]) == Ordering::Less));
+        assert!(
+            names
+                .windows(2)
+                .all(|w| natural_cmp(w[0], w[1]) == Ordering::Less)
+        );
     }
 
     proptest! {
