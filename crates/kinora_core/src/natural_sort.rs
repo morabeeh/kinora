@@ -9,8 +9,6 @@
 //!   (`a1` < `a01`), then by exact (case-sensitive) text.
 
 use std::cmp::Ordering;
-use std::iter::Peekable;
-use std::str::Chars;
 
 /// Compares two file names naturally. Use it with `sort_by`:
 ///
@@ -32,37 +30,49 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 fn compare_chunks(a: &str, b: &str) -> Ordering {
-    let mut left = a.chars().peekable();
-    let mut right = b.chars().peekable();
+    // Works on byte offsets so digit runs are borrowed slices, never allocated strings:
+    // sorting is O(n log n) calls, so this is the hot loop of every folder sort.
+    let (mut left, mut right) = (a, b);
     loop {
-        match (left.peek().copied(), right.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(l), Some(r)) if l.is_ascii_digit() && r.is_ascii_digit() => {
-                let ord = compare_numbers(&take_digits(&mut left), &take_digits(&mut right));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+        // Fast path: skip the common case-insensitive ASCII prefix byte by byte.
+        let same = left
+            .bytes()
+            .zip(right.bytes())
+            .take_while(|(l, r)| l.is_ascii() && !l.is_ascii_digit() && l.eq_ignore_ascii_case(r))
+            .count();
+        // `same` bytes are ASCII in both, so these are char boundaries.
+        left = left.get(same..).unwrap_or_default();
+        right = right.get(same..).unwrap_or_default();
+        let (Some(l), Some(r)) = (left.chars().next(), right.chars().next()) else {
+            return left.is_empty().cmp(&right.is_empty()).reverse();
+        };
+        if l.is_ascii_digit() && r.is_ascii_digit() {
+            let (l_digits, l_rest) = split_digits(left);
+            let (r_digits, r_rest) = split_digits(right);
+            let ord = compare_numbers(l_digits, r_digits);
+            if ord != Ordering::Equal {
+                return ord;
             }
-            (Some(l), Some(r)) => {
-                left.next();
-                right.next();
-                let ord = l.to_lowercase().cmp(r.to_lowercase());
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+            (left, right) = (l_rest, r_rest);
+        } else {
+            let ord = if l.is_ascii() && r.is_ascii() {
+                l.to_ascii_lowercase().cmp(&r.to_ascii_lowercase())
+            } else {
+                l.to_lowercase().cmp(r.to_lowercase())
+            };
+            if ord != Ordering::Equal {
+                return ord;
             }
+            left = left.get(l.len_utf8()..).unwrap_or_default();
+            right = right.get(r.len_utf8()..).unwrap_or_default();
         }
     }
 }
 
-fn take_digits(chars: &mut Peekable<Chars<'_>>) -> String {
-    let mut digits = String::new();
-    while let Some(c) = chars.next_if(char::is_ascii_digit) {
-        digits.push(c);
-    }
-    digits
+/// Splits a leading run of ASCII digits off `s` (digits are one byte each in UTF-8).
+fn split_digits(s: &str) -> (&str, &str) {
+    let end = s.bytes().take_while(u8::is_ascii_digit).count();
+    s.split_at_checked(end).unwrap_or((s, ""))
 }
 
 /// Compares two digit strings by value without parsing (works for any length).
@@ -74,20 +84,22 @@ fn compare_numbers(a: &str, b: &str) -> Ordering {
 
 /// Total number of "extra" leading zeros in all digit runs, used only as a tie-breaker.
 fn leading_zero_count(s: &str) -> usize {
-    let mut count = 0;
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut count = 0usize;
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
         if c.is_ascii_digit() {
-            let mut run = String::from(c);
-            run.push_str(&take_digits(&mut chars));
+            let (run, after) = split_digits(rest);
             let trimmed = run.trim_start_matches('0');
-            let zeros = run.len() - trimmed.len();
+            let zeros = run.len().saturating_sub(trimmed.len());
             // "0" alone is a number, not a leading zero.
-            count += if trimmed.is_empty() {
+            count = count.saturating_add(if trimmed.is_empty() {
                 zeros.saturating_sub(1)
             } else {
                 zeros
-            };
+            });
+            rest = after;
+        } else {
+            rest = rest.get(c.len_utf8()..).unwrap_or_default();
         }
     }
     count
@@ -154,6 +166,102 @@ mod tests {
             sorted(vec!["abc", "ab", "Ärger", "zeta"]),
             ["ab", "abc", "zeta", "Ärger"]
         );
+    }
+
+    /// The original (allocating) implementation, kept as the specification the fast one
+    /// must match exactly (CORE-01).
+    fn reference_cmp(a: &str, b: &str) -> Ordering {
+        fn take(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+            let mut digits = String::new();
+            while let Some(c) = chars.next_if(char::is_ascii_digit) {
+                digits.push(c);
+            }
+            digits
+        }
+        let (mut left, mut right) = (a.chars().peekable(), b.chars().peekable());
+        let primary = loop {
+            match (left.peek().copied(), right.peek().copied()) {
+                (None, None) => break Ordering::Equal,
+                (None, Some(_)) => break Ordering::Less,
+                (Some(_), None) => break Ordering::Greater,
+                (Some(l), Some(r)) if l.is_ascii_digit() && r.is_ascii_digit() => {
+                    let ord = compare_numbers(&take(&mut left), &take(&mut right));
+                    if ord != Ordering::Equal {
+                        break ord;
+                    }
+                }
+                (Some(l), Some(r)) => {
+                    left.next();
+                    right.next();
+                    let ord = l.to_lowercase().cmp(r.to_lowercase());
+                    if ord != Ordering::Equal {
+                        break ord;
+                    }
+                }
+            }
+        };
+        primary
+            .then_with(|| leading_zero_count(a).cmp(&leading_zero_count(b)))
+            .then_with(|| a.cmp(b))
+    }
+
+    /// Digits, ASCII letters in both cases, separators, and the Unicode troublemakers:
+    /// dotted/dotless i, sharp s, Kelvin sign, final sigma, Arabic-Indic and mathematical
+    /// digits, a combining accent, emoji, an RTL mark and Hebrew.
+    const HOSTILE: &str = "[0-9aAbB.\\-_ İıiIßẞ\u{212A}kΣσς٠١٢𝟘𝟙é\u{301}e😀\u{200F}\u{5d0}]{0,10}";
+
+    #[test]
+    fn hostile_names_sort_without_panicking() {
+        let mut names = vec![
+            "",
+            ".",
+            "..hidden",
+            ".hidden",
+            "a",
+            "A",
+            "\u{212A}",
+            "k",
+            "K",
+            "İstanbul",
+            "istanbul",
+            "😀1",
+            "😀01",
+            "😀",
+            "\u{5d0}\u{5d1}2.jpg",
+            "\u{5d0}\u{5d1}10.jpg",
+        ];
+        let long = "x".repeat(4096) + "9";
+        names.push(&long);
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names.first(), Some(&""));
+        assert!(
+            names
+                .windows(2)
+                .all(|w| natural_cmp(w[0], w[1]) == Ordering::Less)
+        );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+        #[test]
+        fn matches_the_reference(a in HOSTILE, b in HOSTILE) {
+            prop_assert_eq!(natural_cmp(&a, &b), reference_cmp(&a, &b), "{:?} vs {:?}", a, b);
+        }
+
+        #[test]
+        fn transitive_with_hostile_names(a in HOSTILE, b in HOSTILE, c in HOSTILE) {
+            // Rust's sort may panic on a comparator that is not a total order, so this is
+            // a "no panic on a hostile folder" test, not just a nicety.
+            if natural_cmp(&a, &b) == Ordering::Less && natural_cmp(&b, &c) == Ordering::Less {
+                prop_assert_eq!(natural_cmp(&a, &c), Ordering::Less, "{:?} {:?} {:?}", a, b, c);
+            }
+        }
+
+        #[test]
+        fn sorted_lists_are_ordered(mut v in prop::collection::vec(HOSTILE, 0..40)) {
+            v.sort_by(|a, b| natural_cmp(a, b));
+            prop_assert!(v.windows(2).all(|w| natural_cmp(&w[0], &w[1]) != Ordering::Greater));
+        }
     }
 
     proptest! {

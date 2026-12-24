@@ -19,7 +19,9 @@ struct Entry<V> {
 pub struct ByteLru<K, V> {
     entries: HashMap<K, Entry<V>>,
     budget: u64,
-    total: u64,
+    /// Exact sum of the entry sizes. `u128` so the sum of many `u64` sizes can never
+    /// saturate and drift away from the entries (CACHE-01).
+    total: u128,
     clock: u64,
 }
 
@@ -56,7 +58,7 @@ impl<K: Eq + Hash + Clone, V> ByteLru<K, V> {
     /// whole budget is still stored, so the current image can always be shown.
     pub fn insert(&mut self, key: K, value: V, bytes: u64, protected: &[K]) {
         self.remove(&key);
-        while self.total.saturating_add(bytes) > self.budget {
+        while self.total + u128::from(bytes) > u128::from(self.budget) {
             let victim = self
                 .entries
                 .iter()
@@ -71,7 +73,7 @@ impl<K: Eq + Hash + Clone, V> ByteLru<K, V> {
             }
         }
         self.clock += 1;
-        self.total = self.total.saturating_add(bytes);
+        self.total += u128::from(bytes);
         self.entries.insert(
             key,
             Entry {
@@ -85,7 +87,7 @@ impl<K: Eq + Hash + Clone, V> ByteLru<K, V> {
     /// Removes and returns `key`.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.entries.remove(key).map(|entry| {
-            self.total = self.total.saturating_sub(entry.bytes);
+            self.total -= u128::from(entry.bytes);
             entry.value
         })
     }
@@ -93,7 +95,7 @@ impl<K: Eq + Hash + Clone, V> ByteLru<K, V> {
     /// Bytes currently held.
     #[must_use]
     pub fn total_bytes(&self) -> u64 {
-        self.total
+        u64::try_from(self.total).unwrap_or(u64::MAX)
     }
 
     /// Number of entries.
@@ -111,7 +113,7 @@ impl<K: Eq + Hash + Clone, V> ByteLru<K, V> {
     /// Changes the budget, evicting as needed.
     pub fn set_budget(&mut self, budget: u64, protected: &[K]) {
         self.budget = budget;
-        while self.total > self.budget {
+        while self.total > u128::from(self.budget) {
             let victim = self
                 .entries
                 .iter()
@@ -185,6 +187,61 @@ mod tests {
                 lru.insert(i, (), *size, &[]);
                 prop_assert!(lru.total_bytes() <= 100);
                 prop_assert!(lru.contains(&i), "newest item always present");
+            }
+        }
+
+        /// Model-based check: the cache behaves exactly like a simple recency list
+        /// (front = least recently used) for any mix of operations, protection sets,
+        /// zero-byte and oversize entries and budget changes.
+        #[test]
+        fn matches_a_reference_model(ops in prop::collection::vec(
+            (0u8..4, 0u8..8, prop_oneof![Just(0u64), 1u64..40, Just(500u64), Just(u64::MAX)], prop::collection::vec(0u8..8, 0..3)),
+            0..80,
+        )) {
+            let mut lru = ByteLru::new(100);
+            let mut model: Vec<(u8, u64)> = Vec::new();
+            let mut budget = 100u64;
+            let total = |m: &Vec<(u8, u64)>| m.iter().map(|(_, b)| u128::from(*b)).sum::<u128>();
+            for (kind, key, bytes, protected) in ops {
+                match kind {
+                    0 => {
+                        lru.insert(key, bytes, bytes, &protected);
+                        model.retain(|(k, _)| *k != key);
+                        while total(&model) + u128::from(bytes) > u128::from(budget) {
+                            let Some(at) = model.iter().position(|(k, _)| !protected.contains(k)) else { break };
+                            model.remove(at);
+                        }
+                        model.push((key, bytes));
+                    }
+                    1 => {
+                        let hit = lru.get(&key).copied();
+                        let at = model.iter().position(|(k, _)| *k == key);
+                        prop_assert_eq!(hit, at.and_then(|i| model.get(i)).map(|e| e.1));
+                        if let Some(at) = at {
+                            let entry = model.remove(at);
+                            model.push(entry);
+                        }
+                    }
+                    2 => {
+                        let removed = lru.remove(&key);
+                        let at = model.iter().position(|(k, _)| *k == key);
+                        prop_assert_eq!(removed, at.map(|i| model.remove(i).1));
+                    }
+                    _ => {
+                        budget = u64::from(key) * 30;
+                        lru.set_budget(budget, &protected);
+                        while total(&model) > u128::from(budget) {
+                            let Some(at) = model.iter().position(|(k, _)| !protected.contains(k)) else { break };
+                            model.remove(at);
+                        }
+                    }
+                }
+                prop_assert_eq!(lru.len(), model.len());
+                prop_assert_eq!(lru.total_bytes(), u64::try_from(total(&model)).unwrap_or(u64::MAX));
+                for (k, b) in &model {
+                    prop_assert!(lru.contains(k), "{} missing", k);
+                    prop_assert_eq!(lru.entries.get(k).map(|e| e.bytes), Some(*b));
+                }
             }
         }
     }

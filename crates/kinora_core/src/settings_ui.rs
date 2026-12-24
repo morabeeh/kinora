@@ -5,7 +5,7 @@
 //! [`get`] reads a value for the page, [`set`] parses a value the page sent back and says
 //! what else has to happen ([`Effect`]). Values use the same kebab-case words as the TOML.
 
-use crate::settings::Settings;
+use crate::settings::{CACHE_MB_RANGE, Settings};
 
 /// Every key the Settings page uses, in page order.
 pub const KEYS: &[&str] = &[
@@ -211,7 +211,13 @@ pub fn set(s: &mut Settings, key: &str, value: &str) -> Result<Effect, SettingEr
             s.cache_mb = if value == "auto" {
                 None
             } else {
-                Some(u64::from(number(32, 4096)?))
+                let (min, max) = CACHE_MB_RANGE;
+                let mb = value.parse::<u64>().map_err(|_| invalid())?;
+                Some(
+                    Some(mb)
+                        .filter(|mb| (min..=max).contains(mb))
+                        .ok_or_else(invalid)?,
+                )
             };
         }
         _ => return Err(SettingError::UnknownKey(key.to_owned())),
@@ -256,6 +262,9 @@ mod tests {
         assert!(set(&mut s, "theme", "dark\"\nx = \"1").is_err());
         assert!(set(&mut s, "slideshow-interval", "0").is_err());
         assert!(set(&mut s, "wrap-around", "yes").is_err());
+        assert!(set(&mut s, "cache-mb", "31").is_err());
+        assert!(set(&mut s, "cache-mb", "-1").is_err());
+        assert!(set(&mut s, "jpeg-quality", "4294967296").is_err());
         assert!(matches!(
             set(&mut s, "nope", "on"),
             Err(SettingError::UnknownKey(_))

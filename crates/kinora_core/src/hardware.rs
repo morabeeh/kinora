@@ -150,7 +150,8 @@ impl Budgets {
                 decode_workers: cores.saturating_sub(1).clamp(1, 8),
                 preload_ahead: 2,
                 preload_behind: 1,
-                image_cache_bytes: (ram * 15 / 100).min(512 * MIB),
+                // `/ 100` first: `ram * 15` overflows for a bogus RAM report (CORE-12).
+                image_cache_bytes: (ram / 100 * 15).min(512 * MIB),
                 thumbnail_cache_bytes: 64 * MIB,
                 effects: true,
                 max_full_decode_bytes: (ram / 3).min(1_500_000_000),
@@ -220,6 +221,30 @@ mod tests {
         let big = Budgets::for_hardware(&machine(8, 64, GpuStatus::Unavailable), true);
         assert_eq!(big.image_cache_bytes, 256 * MIB);
         assert_eq!(big.decode_workers, 4);
+    }
+
+    #[test]
+    fn absurd_hardware_reports_do_not_overflow() {
+        for (cores, ram) in [
+            (0, 0),
+            (usize::MAX, u64::MAX),
+            (1, u64::MAX),
+            (usize::MAX, 0),
+        ] {
+            let info = HardwareInfo {
+                logical_cores: cores,
+                physical_cores: None,
+                total_ram: ram,
+                avx2: false,
+                gpu: GpuStatus::Hardware("x".into()),
+            };
+            for lite in [false, true] {
+                let b = Budgets::for_hardware(&info, lite);
+                assert!(b.decode_workers >= 1 && b.decode_workers <= 8);
+                assert!(b.image_cache_bytes >= 64 * MIB || !lite);
+                assert!(b.image_cache_bytes <= 512 * MIB);
+            }
+        }
     }
 
     #[test]

@@ -34,6 +34,8 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 31 | [Drop guards and the atomic save](31-drop-guards-atomic-save.md) | `using` / `finally`, `File.Replace` |
 | 32 | [Parsing binary formats safely](32-byte-parsing.md) | `ReadOnlySpan<byte>` + `BinaryPrimitives` |
 | 33 | [`Copy` value types and snapshot undo](33-copy-snapshots-undo.md) | `readonly record struct` + `with` |
+| 40 | [`Mutex` is not re-entrant; `Drop` runs where a value dies](40-mutex-not-reentrant.md) | `lock` (re-entrant) vs finalizers |
+| 41 | [Comparators must be a total order](41-total-order-comparators.md) | `IComparer` / "inconsistent results" |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.

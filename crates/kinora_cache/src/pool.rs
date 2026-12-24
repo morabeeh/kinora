@@ -151,7 +151,15 @@ impl<K: Send + 'static, R: Send + 'static> WorkerPool<K, R> {
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        queue.heap.retain(|job| job.generation >= generation);
+        let (keep, stale): (Vec<_>, Vec<_>) = std::mem::take(&mut queue.heap)
+            .into_vec()
+            .into_iter()
+            .partition(|job| job.generation >= generation);
+        queue.heap = BinaryHeap::from(keep);
+        drop(queue);
+        // Dropped outside the lock: a job's captured data may be big (or its `Drop` may
+        // touch the pool), and the UI thread is the one calling this (CACHE-02).
+        drop(stale);
         generation
     }
 
@@ -183,7 +191,12 @@ fn worker_loop<K, R>(shared: &Shared<K, R>) {
                 }
                 let current = shared.generation.load(AtomicOrdering::SeqCst);
                 match queue.heap.pop() {
-                    Some(job) if job.generation < current => {} // stale: drop it
+                    Some(job) if job.generation < current => {
+                        // Stale: drop it outside the lock (CACHE-02), then look again.
+                        drop(queue);
+                        drop(job);
+                        queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    }
                     Some(job) => break job,
                     None => {
                         queue = shared
@@ -305,5 +318,156 @@ mod tests {
         let pool: WorkerPool<u32, u32> = WorkerPool::new(3, "test", |_| {}).unwrap();
         pool.submit(1, 0, || 1);
         drop(pool); // must not hang
+    }
+
+    /// Runs `f` on another thread and fails (instead of hanging the test run) if it does
+    /// not finish in time: the regressions below are deadlocks.
+    fn within_5s(f: impl FnOnce() + Send + 'static) {
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            f();
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "deadlock"
+        );
+    }
+
+    /// Calls back into the pool when dropped, like captured data whose `Drop` submits
+    /// follow-up work or reads the queue length.
+    type PoolSlot = Arc<Mutex<Option<std::sync::Weak<WorkerPool<u32, u32>>>>>;
+    struct TouchesPoolOnDrop(PoolSlot);
+    impl Drop for TouchesPoolOnDrop {
+        fn drop(&mut self) {
+            if let Some(pool) = self
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+            {
+                let _ = pool.queued();
+            }
+        }
+    }
+
+    #[test]
+    fn stale_jobs_are_dropped_outside_the_lock() {
+        within_5s(|| {
+            let slot = Arc::new(Mutex::new(None));
+            let pool: Arc<WorkerPool<u32, u32>> =
+                Arc::new(WorkerPool::new(1, "test", |_| {}).unwrap());
+            *slot.lock().unwrap() = Some(Arc::downgrade(&pool));
+            let (gate_tx, gate_rx) = mpsc::channel::<()>();
+            pool.submit(0, 0, move || {
+                gate_rx.recv().unwrap();
+                0
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            let guard = TouchesPoolOnDrop(Arc::clone(&slot));
+            pool.submit(1, 1, move || {
+                drop(guard);
+                1
+            });
+            pool.advance_generation(); // drops the queued job (and its guard) here
+            gate_tx.send(()).unwrap();
+            *slot.lock().unwrap() = None;
+        });
+    }
+
+    #[test]
+    fn shutdown_drops_queued_jobs_without_running_them() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let pool = WorkerPool::new(1, "test", move |c: Completed<u32, u32>| {
+            tx.lock().unwrap().send(c.key).unwrap();
+        })
+        .unwrap();
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        pool.submit(0, 0, move || {
+            let _ = gate_rx.recv_timeout(Duration::from_millis(200));
+            0
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        for i in 1..100 {
+            pool.submit(i, 1, move || i);
+        }
+        drop(gate_tx);
+        drop(pool); // joins: the running job finishes, the 99 queued ones never start
+        let ran: Vec<u32> = rx.try_iter().collect();
+        assert_eq!(ran, [0]);
+    }
+
+    #[test]
+    fn a_panicking_callback_does_not_kill_the_worker() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let pool = WorkerPool::new(1, "test", move |c: Completed<u32, u32>| {
+            assert!(c.key != 1, "callback panics for key 1");
+            tx.lock().unwrap().send(c.key).unwrap();
+        })
+        .unwrap();
+        pool.submit(1, 0, || 1);
+        pool.submit(2, 0, || 2);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).ok(), Some(2));
+    }
+
+    #[test]
+    fn running_jobs_report_their_old_generation() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let pool = WorkerPool::new(1, "test", move |c: Completed<u32, u32>| {
+            tx.lock().unwrap().send((c.key, c.generation)).unwrap();
+        })
+        .unwrap();
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        pool.submit(7, 0, move || {
+            gate_rx.recv().unwrap();
+            7
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(pool.advance_generation(), 1);
+        pool.submit(8, 0, || 8);
+        gate_tx.send(()).unwrap();
+        let got: Vec<_> = (0..2)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(got, [(7, 0), (8, 1)]);
+    }
+
+    #[test]
+    fn many_threads_many_jobs_no_loss() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let pool = Arc::new(
+            WorkerPool::new(8, "test", move |c: Completed<u32, u32>| {
+                tx.lock().unwrap().send(c.result.unwrap()).unwrap();
+            })
+            .unwrap(),
+        );
+        let submitters: Vec<_> = (0..4u32)
+            .map(|t| {
+                let pool = Arc::clone(&pool);
+                std::thread::spawn(move || {
+                    for i in 0..500 {
+                        let v = t * 1000 + i;
+                        pool.submit(v, u8::try_from(i % 4).unwrap(), move || v);
+                    }
+                })
+            })
+            .collect();
+        for s in submitters {
+            s.join().unwrap();
+        }
+        let mut got: Vec<u32> = (0..2000)
+            .map(|_| rx.recv_timeout(Duration::from_secs(10)).unwrap())
+            .collect();
+        got.sort_unstable();
+        let mut want: Vec<u32> = (0..4)
+            .flat_map(|t| (0..500).map(move |i| t * 1000 + i))
+            .collect();
+        want.sort_unstable();
+        assert_eq!(got, want);
     }
 }
