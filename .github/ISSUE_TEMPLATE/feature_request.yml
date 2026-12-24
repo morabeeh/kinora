@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest an improvement.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kinora is a fast, private photo and video viewer. Some things are **out of scope for good**, and requests for them will be closed:
+        AI features, cloud sync, accounts, sharing services, telemetry or any network access, ads, a photo-library database, and advanced editing (layers, brushes, RAW development).
+        See [CONTRIBUTING.md](https://github.com/morabeeh/kinora/blob/main/CONTRIBUTING.md#what-fits-and-what-never-will).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation or problem, not the solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you imagine it working (keys, buttons, settings).
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: How you do it today, or how other viewers handle it.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This doesn't need AI, the network, an account or a photo library.
+          required: true
