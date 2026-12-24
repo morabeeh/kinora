@@ -18,6 +18,8 @@ heif = ["kinora_decode/heif"]
 
 [dependencies]
 anyhow = { workspace = true }
+# Only the JPEG encoder for wallpaper conversion (already built for kinora_decode).
+image = { workspace = true }
 kinora_cache = { workspace = true }
 kinora_core = { workspace = true }
 kinora_decode = { workspace = true, default-features = false }

@@ -51,6 +51,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> version;
     in property <string> diagnostics;    // versions, tier, renderer, backend (no network)
     in property <string> restart-note;   // shown after a change that needs a restart
+    in property <bool> default-helper;   // "Set Kinora as default viewer…" exists on this OS
     in-out property <int> section: 0;
     callback changed(string, string);
     callback back();
@@ -157,6 +158,15 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                       }
+                    }
+                    if root.section == 0 && root.default-helper: Row {
+                        label: @tr("Default viewer");
+                        help: @tr("Open photos with Kinora from your file manager. Videos keep their current app.");
+                        TextButton {
+                            text: @tr("Set Kinora as default viewer…");
+                            label: @tr("Set Kinora as default viewer");
+                            clicked => { root.action("default-viewer"); }
+                        }
                     }
                     if root.section == 3: HorizontalLayout {
                             alignment: end;

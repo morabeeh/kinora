@@ -986,7 +986,10 @@ impl Video {
                 Ok(())
             }
             "open-vlc" => {
-                self.open_with_vlc();
+                // Through "Open with" (Phase 5), which finds VLC wherever it is installed.
+                slint::Timer::single_shot(Duration::ZERO, || {
+                    with_viewer(crate::viewer::Viewer::open_with_vlc);
+                });
                 Ok(())
             }
             "dismiss-hint" => {
@@ -1091,26 +1094,6 @@ impl Video {
         slint::Timer::single_shot(Duration::ZERO, move || {
             with_viewer(move |v| v.toast(&message));
         });
-    }
-
-    /// Phase 3 stop-gap for the stutter hint (full "Open with…" comes in Phase 5).
-    fn open_with_vlc(&self) {
-        let Some(path) = self.current.clone() else {
-            return;
-        };
-        let candidates: &[&str] = if cfg!(windows) {
-            &["vlc", r"C:\Program Files\VideoLAN\VLC\vlc.exe"]
-        } else {
-            &["vlc"]
-        };
-        let started = candidates
-            .iter()
-            .any(|c| std::process::Command::new(c).arg(&path).spawn().is_ok());
-        if !started {
-            slint::Timer::single_shot(Duration::ZERO, || {
-                with_viewer(|v| v.toast("VLC doesn't seem to be installed"));
-            });
-        }
     }
 }
 

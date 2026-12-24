@@ -3096,6 +3096,7 @@ name = "kinora_app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "image",
  "kinora_cache",
  "kinora_core",
  "kinora_decode",

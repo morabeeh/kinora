@@ -29,6 +29,8 @@ use crate::frame;
 use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
 
+mod actions;
+
 /// What a background job produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobKind {
@@ -137,6 +139,8 @@ pub struct Viewer {
     os_animations: Option<bool>,
     /// The CPU renderer is in use (for the Performance card).
     software_renderer: bool,
+    /// Phase 5 file actions (Open with, Trash + Undo, rename, folder watching).
+    actions: actions::FileActions,
 }
 
 /// A running slideshow (F5).
@@ -227,6 +231,7 @@ pub fn install(
     window.set_shortcut_groups(chrome::shortcut_groups());
     window.set_filmstrip_on(settings.filmstrip);
     window.set_version(env!("CARGO_PKG_VERSION").into());
+    window.set_default_helper(kinora_platform::default_app::helper_available());
     let video = Video::new(
         window.as_weak(),
         settings.video.clone(),
@@ -264,6 +269,7 @@ pub fn install(
         slideshow: None,
         os_animations: None,
         software_renderer: options.software_renderer,
+        actions: actions::FileActions::default(),
         settings,
         hardware,
         budgets,
@@ -414,7 +420,7 @@ impl Viewer {
                 let result = kinora_platform::folder::scan(&dir, opened.as_deref(), with_metadata);
                 let elapsed = started.elapsed();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_viewer(move |v| v.on_scanned(generation, result, elapsed));
+                    with_viewer(move |v| v.on_scanned(generation, &dir, result, elapsed));
                 });
             });
         if let Err(err) = spawned {
@@ -425,6 +431,7 @@ impl Viewer {
     fn on_scanned(
         &mut self,
         generation: u64,
+        dir: &Path,
         result: std::io::Result<Vec<MediaItem>>,
         elapsed: Duration,
     ) {
@@ -454,6 +461,7 @@ impl Viewer {
                 }
                 self.folder = folder;
                 self.sync_film();
+                self.watch_folder(dir);
                 if was_empty {
                     self.show_current();
                 } else {
@@ -943,6 +951,7 @@ impl Viewer {
     pub fn toast(&mut self, text: &str) {
         let Some(ui) = self.ui() else { return };
         ui.set_toast(text.into());
+        ui.set_toast_action(slint::SharedString::new());
         let weak = self.window.clone();
         self.toast_timer.start(
             slint::TimerMode::SingleShot,
@@ -984,6 +993,9 @@ impl Viewer {
         ui.set_file_name(name.into());
         ui.set_position(self.folder.position_label().unwrap_or_default().into());
         ui.set_can_navigate(self.folder.len() > 1);
+        ui.set_file_actions(
+            self.folder.current().is_some() && !matches!(self.shown, Shown::Nothing),
+        );
         ui.set_film_current(
             self.folder
                 .current_index()
@@ -1021,6 +1033,7 @@ impl Viewer {
                 .flatten()
                 .collect();
                 ui.set_error_detail(detail.join(" · ").into());
+                ui.set_error_actions(path.is_file());
                 ui.set_zoom_label("".into());
             }
             Shown::Loading {
@@ -1414,6 +1427,10 @@ impl Viewer {
 
     /// Buttons on the Settings page.
     pub fn settings_action(&mut self, action: &str) {
+        if action == "default-viewer" {
+            Self::make_default_viewer();
+            return;
+        }
         if action == "reset" {
             let keep = Settings {
                 recent: std::mem::take(&mut self.settings.recent),
@@ -1512,6 +1529,9 @@ impl Viewer {
     /// Esc closes the innermost thing (`UI_SPEC.md` §4): menu → overlay → settings → panel →
     /// slideshow → full screen. Returns `true` when something was closed.
     pub fn escape(&mut self) -> bool {
+        if self.escape_actions() {
+            return true;
+        }
         let Some(ui) = self.ui() else { return false };
         if ui.get_more_open() {
             ui.set_more_open(false);

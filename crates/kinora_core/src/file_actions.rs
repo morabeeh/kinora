@@ -237,7 +237,7 @@ mod tests {
         }
         h.record("image/jpeg", "c");
         assert_eq!(h.recent("image/jpeg"), ["c", "d", "b"]);
-        assert_eq!(h.recent("video/mp4"), &[] as &[String]);
+        assert_eq!(h.recent("video/mp4").len(), 0);
     }
 
     #[test]

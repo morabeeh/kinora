@@ -112,6 +112,7 @@ export component InfoPanel inherits Rectangle {
 export component MoreMenu inherits Rectangle {
     in property <[MenuEntry]> entries;
     in property <bool> as-panel;
+    in property <string> title: @tr("More options");
     callback chosen(string);
     callback close();
 
@@ -125,11 +126,11 @@ export component MoreMenu inherits Rectangle {
     drop-shadow-offset-y: Theme.shadow-offset;
     drop-shadow-color: root.as-panel ? transparent : Theme.shadow;
     accessible-role: list;
-    accessible-label: @tr("More options");
+    accessible-label: root.title;
 
     VerticalLayout {
         padding: Theme.space-1;
-        if root.as-panel: PanelHeader { title: @tr("More"); close => { root.close(); } }
+        if root.as-panel: PanelHeader { title: root.title; close => { root.close(); } }
         rows := VerticalLayout {
             for entry in root.entries: VerticalLayout {
                 if entry.separator-before: Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.bar-border; } }

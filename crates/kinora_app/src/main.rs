@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chrome;
+mod encode;
 mod film;
 mod frame;
 mod logging;
@@ -303,8 +304,8 @@ fn handle_key(
     let Some(ui) = window.upgrade() else {
         return false;
     };
-    // The Settings page and the shortcuts overlay keep the other keys for themselves.
-    if ui.get_settings_open() || ui.get_shortcuts_open() {
+    // The Settings page, the shortcuts overlay and the rename field keep the other keys.
+    if ui.get_settings_open() || ui.get_shortcuts_open() || ui.get_renaming() {
         return false;
     }
     if video::is_active() && handle_video_key(text, ctrl, shift) {
@@ -321,6 +322,13 @@ fn handle_key(
         _ if is_key(text, Key::UpArrow) => with_viewer(|v| v.pan_step(0.0, -1.0)),
         _ if is_key(text, Key::DownArrow) => with_viewer(|v| v.pan_step(0.0, 1.0)),
         _ if is_key(text, Key::F11) => toggle_fullscreen(window),
+        _ if is_key(text, Key::Delete) => with_viewer(viewer::Viewer::request_delete),
+        _ if is_key(text, Key::F2) => with_viewer(viewer::Viewer::start_rename),
+        "z" | "Z" if ctrl && !shift => with_viewer(|v| {
+            let _ = v.undo();
+        }),
+        "c" | "C" if ctrl && shift => with_viewer(viewer::Viewer::copy_path),
+        "c" | "C" if ctrl => with_viewer(viewer::Viewer::copy_image),
         _ if is_key(text, Key::F5) => toggle_slideshow(window),
         _ if is_key(text, Key::Return) && alt => with_viewer(viewer::Viewer::toggle_info),
         "0" if ctrl => with_viewer(viewer::Viewer::fit),
@@ -493,12 +501,8 @@ fn wire_callbacks(window: &ui::AppWindow) {
                 ui.set_shortcuts_open(true);
             }
         }
-        "more" => {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_more_open(!ui.get_more_open());
-            }
-        }
-        other => tracing::warn!(command = other, "unknown command"),
+        "more" => with_viewer(viewer::Viewer::toggle_more_menu),
+        other => file_command(other),
     });
     wire_chrome_callbacks(window);
     window.on_resized(|| with_viewer(viewer::Viewer::resized));
@@ -527,6 +531,31 @@ fn wire_callbacks(window: &ui::AppWindow) {
     });
 }
 
+/// Toolbar/menu commands of the Phase 5 file actions.
+fn file_command(command: &str) {
+    match command {
+        "delete" => with_viewer(viewer::Viewer::request_delete),
+        "undo" => with_viewer(|v| {
+            let _ = v.undo();
+        }),
+        "open-with" => with_viewer(viewer::Viewer::open_with_menu),
+        "open-with-other" => with_viewer(viewer::Viewer::open_with_other),
+        "copy" => with_viewer(viewer::Viewer::copy_image),
+        "copy-path" => with_viewer(viewer::Viewer::copy_path),
+        "rename" => with_viewer(viewer::Viewer::start_rename),
+        "show-in-folder" => with_viewer(viewer::Viewer::show_in_folder),
+        "wallpaper" => with_viewer(viewer::Viewer::set_wallpaper),
+        "" => {}
+        other => {
+            if let Some(Ok(index)) = other.strip_prefix("app:").map(str::parse::<usize>) {
+                with_viewer(move |v| v.open_with_app(index));
+            } else {
+                tracing::warn!(command = other, "unknown command");
+            }
+        }
+    }
+}
+
 /// Callbacks of the Phase 4 chrome: zoom slider, filmstrip, Settings page, recent files.
 fn wire_chrome_callbacks(window: &ui::AppWindow) {
     window.on_zoom_slider(|f| with_viewer(move |v| v.zoom_slider(f64::from(f))));
@@ -545,6 +574,11 @@ fn wire_chrome_callbacks(window: &ui::AppWindow) {
     });
     window.on_toast_copied(|| with_viewer(|v| v.toast(chrome::tr("Copied"))));
     window.on_settings_action(|action| with_viewer(move |v| v.settings_action(action.as_str())));
+    window.on_rename_done(|accepted, text| {
+        with_viewer(move |v| v.finish_rename(accepted, text.as_str()));
+    });
+    window.on_confirmed(|dont_ask| with_viewer(move |v| v.confirm_delete(dont_ask)));
+    window.on_confirm_cancelled(|| with_viewer(viewer::Viewer::cancel_delete));
     window.on_open_recent(|path| {
         let path = PathBuf::from(path.as_str());
         with_viewer(move |v| v.open(&path));

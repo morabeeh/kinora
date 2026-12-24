@@ -6,10 +6,10 @@ import { TopBar } from "topbar.slint";
 import { Filmstrip } from "filmstrip.slint";
 import { InfoPanel, MoreMenu } from "panels.slint";
 import { SettingsPage } from "settings_page.slint";
-import { EmptyScreen, ErrorCard, ShortcutsOverlay, Toast } from "overlays.slint";
+import { ConfirmDialog, EmptyScreen, ErrorCard, ShortcutsOverlay, Toast } from "overlays.slint";
 import { FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard } from "types.slint";
 
-export { Theme, MenuItem, FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard }
+export { Theme, MenuItem, MenuEntry, FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard }
 
 // A small text button inside the stutter hint.
 component TopBarHintButton inherits Rectangle {
@@ -91,6 +91,19 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> video-subtitle-items;
     in property <[MenuItem]> video-speed-items;
     in property <bool> stutter-hint;
+    // --- file actions (Phase 5) ---
+    in property <bool> file-actions;       // the item is a file on disk
+    in property <bool> error-actions;      // the error card offers Open with… / Show in folder
+    in property <[MenuEntry]> more-entries;
+    in property <[MenuEntry]> open-with-entries;
+    in property <string> toast-action;     // "Undo" on the "Moved to Trash" toast
+    in property <bool> confirm-open;       // delete confirmation (UI_SPEC §3.12)
+    in property <string> confirm-title;
+    in property <string> confirm-message;
+    in property <string> confirm-button;
+    in property <string> rename-text;
+    in property <bool> default-helper;
+    in property <int> rename-select;
 
     // --- UI state (Rust toggles these from keys; clicks go through `command`) ---
     in-out property <bool> info-on;
@@ -98,6 +111,8 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-open;
     in-out property <bool> shortcuts-open;
     in-out property <bool> more-open;
+    in-out property <bool> open-with-open;
+    in-out property <bool> renaming;
     in-out property <bool> chrome-shown: true;
     in-out property <int> settings-section <=> settings.section;
     in-out property <string> video-menu <=> transport.open-menu;
@@ -109,10 +124,12 @@ export component AppWindow inherits Window {
     // Chrome never hides on the start screen, on an error card, while a video is paused, or
     // under backend B (the native window swallows mouse moves that would bring it back).
     out property <bool> chrome-visible: root.chrome-shown || !root.has-item || root.state == CanvasState.error
-        || root.backend-b || root.more-open
+        || root.backend-b || root.more-open || root.open-with-open || root.renaming || root.confirm-open
         || (root.state == CanvasState.video && !root.video-playing) || transport.open-menu != "";
     property <bool> filmstrip-shown: root.filmstrip-on && root.has-item && (!root.fullscreen || root.chrome-visible);
-    property <bool> side-open: (root.info-on && root.has-item) || (root.more-open && root.backend-b);
+    property <bool> menu-open: root.more-open || root.open-with-open;
+    property <bool> side-open: (root.info-on && root.has-item) || (root.menu-open && root.backend-b);
+    out property <bool> topbar-wide: topbar.wide;
 
     // --- layout facts Rust needs (logical lengths) ---
     out property <length> top-bar-height: Theme.bar-height;
@@ -122,7 +139,7 @@ export component AppWindow inherits Window {
     out property <length> reserve-bottom: root.filmstrip-shown && !root.fullscreen ? Theme.filmstrip-height : 0px;
     // Transport over the video (A/C): Rust lifts the subtitles while it is shown (D5).
     out property <bool> transport-over-video: root.state == CanvasState.video && root.video-overlay && root.chrome-visible;
-    out property <bool> video-hidden: root.settings-open || root.shortcuts-open;
+    out property <bool> video-hidden: root.settings-open || root.shortcuts-open || root.confirm-open;
     changed transport-height => { root.resized(); }
     changed reserve-right => { root.resized(); }
     changed reserve-bottom => { root.resized(); }
@@ -150,7 +167,17 @@ export component AppWindow inherits Window {
     callback video-seek(float);
     callback video-hover(float);
     callback video-set-volume(float);
+    callback rename-done(bool, string);
+    callback confirmed(bool);                        // delete confirmed; "don't ask again"
+    callback confirm-cancelled();
 
+    // The error card's button takes focus (Enter opens "Open with…"); any other canvas
+    // state gives the keyboard back to the viewer.
+    changed state => {
+        if (root.state != CanvasState.error && !root.renaming && !root.settings-open) {
+            scope.focus();
+        }
+    }
     changed width => { root.resized(); }
     changed height => { root.resized(); }
 
@@ -174,6 +201,11 @@ export component AppWindow inherits Window {
     }
     callback toast-copied();
 
+    // Gives the keyboard back to the viewer (after the rename field or a dialog closes).
+    public function focus-canvas() {
+        scope.focus();
+    }
+
     // Pointer moved over the canvas: bring the chrome back (full screen: any move; windowed
     // after a click-hide: only near the top or bottom edge) and restart the idle timer.
     function pointer-moved(y: length) {
@@ -193,7 +225,7 @@ export component AppWindow inherits Window {
     // Idle in full screen → hide the chrome (2.5 s, UI_SPEC §3.2).
     idle := Timer {
         interval: 2500ms;
-        running: root.fullscreen && root.chrome-shown && !root.more-open && transport.open-menu == "";
+        running: root.fullscreen && root.chrome-shown && !root.menu-open && transport.open-menu == "";
         triggered => {
             if (canvas.has-hover) { root.chrome-shown = false; }
         }
@@ -318,6 +350,8 @@ export component AppWindow inherits Window {
             title: root.error-title;
             message: root.error-message;
             detail: root.error-detail;
+            show-actions: root.error-actions;
+            action(a) => { root.command(a); }
         }
 
         // Edge navigation arrows: appear when the pointer is near the left/right edge.
@@ -388,7 +422,7 @@ export component AppWindow inherits Window {
         }
 
         // Info panel (I): right side, between the top bar and the filmstrip.
-        if root.info-on && root.has-item && !(root.more-open && root.backend-b): InfoPanel {
+        if root.info-on && root.has-item && !(root.menu-open && root.backend-b): InfoPanel {
             x: root.width - self.width;
             y: Theme.bar-height;
             height: root.height - Theme.bar-height - (root.filmstrip-shown ? Theme.filmstrip-height : 0px);
@@ -414,6 +448,12 @@ export component AppWindow inherits Window {
             fullscreen: root.fullscreen;
             solid: root.backend-b;
             more-open: root.more-open;
+            file-actions: root.file-actions;
+            open-with-open: root.open-with-open;
+            renaming: root.renaming;
+            rename-text: root.rename-text;
+            rename-select: root.rename-select;
+            rename-done(ok, text) => { root.rename-done(ok, text); }
             hint: root.backend-b ? (root.stutter-hint ? @tr("This video may stutter on this PC.") : root.toast) : "";
             hint-actions: root.backend-b && root.stutter-hint;
             command(c) => {
@@ -459,54 +499,54 @@ export component AppWindow inherits Window {
         // Toast ("End of folder"…), above the bottom chrome. Backend B: in the top bar.
         if root.toast != "" && !root.backend-b: Toast {
             text: root.toast;
+            action: root.toast-action;
+            action-clicked => { root.command("undo"); }
             x: (root.width - root.reserve-right - self.width) / 2;
             y: (root.state == CanvasState.video && root.chrome-visible ? transport.y
                 : root.height - (root.filmstrip-shown ? Theme.filmstrip-height : 0px)) - self.height - Theme.space-8;
         }
 
-        // ⋯ More menu: a card under the button (A/C), the side slot under backend B (D8).
-        if root.more-open && !root.backend-b: TouchArea {
+        // ⋯ More and Open with menus: a card under the top bar (A/C), the side slot under
+        // backend B (D8). Rust fills the entries for the item and the width class.
+        if root.menu-open && !root.backend-b: TouchArea {
             // Click outside closes the menu.
-            clicked => { root.more-open = false; }
+            clicked => { root.more-open = false; root.open-with-open = false; }
         }
         if root.more-open: MoreMenu {
             as-panel: root.backend-b;
             x: root.backend-b ? root.width - self.width : root.width - self.width - Theme.space-2;
             y: Theme.bar-height + (root.backend-b ? 0px : Theme.space-1);
             height: root.backend-b ? root.height - Theme.bar-height - root.transport-height : self.preferred-height;
-            entries: root.state == CanvasState.image
-                ? (topbar.wide ? [
-                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O" },
-                    { label: @tr("Rotate counter-clockwise"), command: "rotate-ccw", shortcut: "Shift+R" },
-                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
-                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
-                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
-                ] : [
-                    { label: @tr("Rotate clockwise"), command: "rotate", shortcut: "R" },
-                    { label: @tr("Filmstrip"), command: "filmstrip", shortcut: "F" },
-                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O", separator-before: true },
-                    { label: @tr("Rotate counter-clockwise"), command: "rotate-ccw", shortcut: "Shift+R" },
-                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
-                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
-                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
-                ])
-                : (topbar.wide || !root.has-item ? [
-                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O" },
-                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
-                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
-                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
-                ] : [
-                    { label: @tr("Filmstrip"), command: "filmstrip", shortcut: "F" },
-                    { label: @tr("Open…"), command: "open", shortcut: "Ctrl+O", separator-before: true },
-                    { label: @tr("Slideshow"), command: "slideshow", shortcut: "F5", separator-before: true },
-                    { label: @tr("Keyboard shortcuts"), command: "shortcuts", shortcut: "?" },
-                    { label: @tr("Settings"), command: "settings", shortcut: "Ctrl+," },
-                ]);
+            entries: root.more-entries;
             chosen(c) => {
                 root.more-open = false;
                 root.command(c);
             }
             close => { root.more-open = false; }
+        }
+        if root.open-with-open: MoreMenu {
+            as-panel: root.backend-b;
+            title: @tr("Open with");
+            x: root.backend-b ? root.width - self.width : root.width - self.width - Theme.space-2;
+            y: Theme.bar-height + (root.backend-b ? 0px : Theme.space-1);
+            height: root.backend-b ? root.height - Theme.bar-height - root.transport-height
+                : min(self.preferred-height, root.height - Theme.bar-height - Theme.space-4);
+            entries: root.open-with-entries;
+            chosen(c) => {
+                root.open-with-open = false;
+                root.command(c);
+            }
+            close => { root.open-with-open = false; }
+        }
+
+        // Delete confirmation (only when "Confirm before moving to Trash" is on).
+        if root.confirm-open: ConfirmDialog {
+            title: root.confirm-title;
+            message: root.confirm-message;
+            confirm-text: root.confirm-button;
+            check-text: @tr("Don't ask again");
+            confirm(dont-ask) => { root.confirmed(dont-ask); }
+            cancel => { root.confirm-cancelled(); }
         }
 
         // Keyboard shortcuts overlay (? / F1).
@@ -540,6 +580,7 @@ export component AppWindow inherits Window {
             version: root.version;
             diagnostics: root.diagnostics;
             restart-note: root.restart-note;
+            default-helper: root.default-helper;
             changed(k, v) => { root.setting-changed(k, v); }
             back => { root.command("settings-close"); }
             action(a) => {

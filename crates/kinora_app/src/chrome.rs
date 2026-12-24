@@ -48,6 +48,16 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Files",
+        &[
+            ("Del", "Move to Trash"),
+            ("Ctrl+Z", "Undo the last move to Trash"),
+            ("F2", "Rename"),
+            ("Ctrl+C", "Copy the image"),
+            ("Ctrl+Shift+C", "Copy the file path"),
+        ],
+    ),
+    (
         "Photos",
         &[
             ("+ / −", "Zoom in / out"),

@@ -62,6 +62,13 @@ export component TopBar inherits Rectangle {
     in property <bool> more-open;
     in property <string> hint;          // backend B: stutter hint / toast shown in the bar
     in property <bool> hint-actions;    // the hint offers "Open with VLC"
+    in property <bool> file-actions;    // the item is a file on disk (Delete, Open with…)
+    in property <bool> open-with-open;
+    // Inline rename (F2, UI_SPEC §3.12): the name becomes a text field.
+    in property <bool> renaming;
+    in property <string> rename-text;
+    in property <int> rename-select;    // bytes pre-selected (the name without extension)
+    callback rename-done(bool, string); // accepted?, new name
     callback command(string);
     callback zoom-slider(float);
 
@@ -99,7 +106,45 @@ export component TopBar inherits Rectangle {
             alignment: center;
             HorizontalLayout {
                 spacing: Theme.space-3;
-                Text {
+                if root.renaming: Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    height: Theme.button-height;
+                    border-radius: Theme.radius-small;
+                    border-width: Theme.focus-width;
+                    border-color: Theme.accent;
+                    background: Theme.card-background;
+                    rename-scope := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.rename-done(false, input.text);
+                                return accept;
+                            }
+                            reject
+                        }
+                        input := TextInput {
+                            x: Theme.space-2;
+                            width: parent.width - 2 * Theme.space-2;
+                            text: root.rename-text;
+                            color: Theme.text;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: Theme.on-accent;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accessible-label: @tr("New file name");
+                            init => {
+                                self.focus();
+                                self.set-selection-offsets(0, root.rename-select);
+                            }
+                            accepted => { root.rename-done(true, self.text); }
+                            changed has-focus => {
+                                // Clicking elsewhere cancels (nothing renamed by accident).
+                                if (!self.has-focus) { root.rename-done(false, self.text); }
+                            }
+                        }
+                    }
+                }
+                if !root.renaming: Text {
                     text: root.file-name == "" ? @tr("Kinora") : root.file-name;
                     color: Theme.text;
                     vertical-alignment: center;
@@ -169,6 +214,10 @@ export component TopBar inherits Rectangle {
         }
 
         ButtonRow {
+            property <ToolButton> delete: { icon: Icons.delete, label: @tr("Move to Trash"), shortcut: "Del", command: "delete" };
+            property <ToolButton> open-with: {
+                icon: Icons.open, text: @tr("Open with"), label: @tr("Open with another app"),
+                command: "open-with", checked: root.open-with-open };
             property <ToolButton> info: {
                 icon: root.info-on ? Icons.info-filled : Icons.info, label: @tr("Info"), shortcut: "I",
                 command: "info", checkable: true, checked: root.info-on };
@@ -180,8 +229,9 @@ export component TopBar inherits Rectangle {
                 icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
                 label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
             buttons: !root.has-item ? [self.more, self.full]
-                : root.wide ? [self.info, self.film, self.more, self.full]
-                : [self.info, self.more, self.full];
+                : !root.file-actions ? (root.wide ? [self.info, self.film, self.more, self.full] : [self.info, self.more, self.full])
+                : root.wide ? [self.delete, self.info, self.open-with, self.film, self.more, self.full]
+                : [self.delete, self.info, self.more, self.full];
             clicked(c) => { root.command(c); }
         }
     }
