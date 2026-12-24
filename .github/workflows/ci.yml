@@ -296,7 +296,9 @@ jobs:
       - name: Install flatpak-builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb python3-venv
+          # librsvg2-common: the SVG loader AppStream compose needs to render our scalable icon.
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb python3-venv librsvg2-common
+          sudo /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
       - name: Install pinned Rust toolchain
@@ -331,10 +333,8 @@ jobs:
 
       - name: Build the Flatpak
         run: |
-          # --disable-rofiles-fuse: the host's appstreamcli compose fails with
-          # "file-read-error" on flatpak-builder's rofiles-fuse overlay (Ubuntu 24.04).
           if ! flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
-            --disable-rofiles-fuse build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml; then
+            build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml; then
             # Show why AppStream compose rejected the metadata, if that's what failed.
             [ -d build-dir/files ] && appstreamcli compose --print-report=full --prefix=/ \
               --components=io.github.morabeeh.Kinora --result-root="$RUNNER_TEMP/compose" \
