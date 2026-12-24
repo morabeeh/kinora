@@ -43,3 +43,10 @@ Severity scale: critical (crash/data loss for normal users) · high (crash/data 
 - Windows/macOS behaviour of the new name rules (unit-tested with `windows_rules = true` on Linux only).
 - CACHE-04 / design 5 were found by reading; no UI repro was run in this session.
 - No real hardware with absurd RAM reports; CORE-12 is covered by unit tests only.
+
+## Verification (Linux cloud container, 2026-12-24)
+- `cargo xtask check-all`: green (fmt, clippy `-D warnings`, all tests, cargo deny), re-run on the final commit.
+- Release build, headless scripts: `headless-smoke.sh` 4/4 passed, `headless-file-actions.sh` 4/4, `headless-video-smoke.sh` (software backend) 1/1, `headless-edit.sh` 9/10 — one run failed at "E enters edit mode" right after the Discard dialog, the other 9 (including 5 on the final binary) passed; the baseline binary passed 4/4. Nothing in this branch touches key handling or edit mode, so I read it as a timing flake in the script, but it is not proven.
+- Real app with a hostile `settings.toml` (`theme = "purple"`, `jpeg-quality = 1`, `cache-mb = 0`, `volume = nan`, `backend = "future"`): starts, keeps `wrap-around = true`, logs `invalid values ignored (defaults used): theme, video.backend; jpeg-quality 1 out of range, using 50; video.volume NaN out of range, using 100; cache-mb 0 out of range, using 32`.
+- Release binary size (Linux, `target/release/kinora`): 34,411,296 bytes on `claude/qa-hardening` → **34,490,016** (+78,720 B, +77 KiB), all from the settings salvage/sanitize (a first version via `toml::Value` cost +141 KiB, reduced in `171a69b`).
+- Performance numbers: see CORE-01 / CORE-03 (release, 100k items, this container).
