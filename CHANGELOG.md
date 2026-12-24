@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Phase 6 — basic editing (implemented and tested on Linux in the cloud incl. simulated Lite; owner check pending)
+- **Edit mode** (E, Ctrl+E or the top-bar Edit button, photos only; UI_SPEC §3.8–3.9): edit bar (Back, Undo, Redo, Reset, Save, Save a copy; progress and Cancel while saving), preview canvas with the crop frame (dimmed outside, 8 handles, rule-of-thirds grid while dragging, "W × H px" below), side panel with **Crop** (aspect presets Free/Original/Square/4:3/3:2/16:9/9:16/4:5, rotate left/right, flip, straighten ±45°) and **Adjust** (brightness, exposure, contrast, highlights, shadows, saturation, warmth; double-click resets) tabs.
+- Live preview from a screen-sized proxy on its own thread (newest state wins); the full-resolution original loads in the background for saving.
+- **Saving** through `kinora_edit`: Save a copy (`photo (edited).jpg`), Save (replace the original, asks once; JPEG/PNG/WebP only — HEIC/AVIF/… are saved as a JPEG/PNG copy and the UI says so), atomic writes, EXIF/XMP/ICC kept, orientation reset, **lossless** rotation-only JPEG edits; the saved file is shown afterwards.
+- Leaving with unsaved edits (Esc, Back, Ctrl+Q, the window's close button) asks Save a copy / Discard / Cancel.
+- Keys (UI_SPEC §4.4): Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z), C / A tabs, R / Shift+R rotate, arrows move the crop frame (Shift ×10), Enter shows the result, `\` held compares with the original, Ctrl+S saves a copy.
+- The shared in-window dialog gained an optional middle button; new settings `confirm-overwrite`, and `jpeg-quality` (Phase 5) applies to edited copies.
+- Tests: `xtask/scripts/headless-edit.sh` (10 checks under Xvfb; in CI), unit tests for crop hit-testing/dragging with aspect lock; `kinora_edit` examples `image_info` (dev tool).
+- Docs: Phase 6 in `docs/perf.md`, `docs/manual-tests/phase6.md`, learning note 25, UI_SPEC §12 notes.
+
+#### Known issues
+- Linux release binary **33.44 MB** vs 32 MB (owner decision open since Phase 5).
+- No GPU preview: the CPU proxy is used everywhere (allowed by the brief); straighten at 1920×1080 renders in ~28 ms on 4 cores.
+- "Save" is a separate button rather than the `Save ▾` menu of the spec; Lite uses the same dimmed crop overlay as Normal.
+
 ### Phase 5 — file actions & OS integration (implemented and tested on Linux in the cloud incl. simulated Lite; Windows shell parts tested in CI; owner check pending)
 - **Open with** (top bar on wide windows, ⋯ otherwise, error card): Linux reads freedesktop `.desktop` entries and `mimeapps.list` (defaults, added/removed associations, desktop-specific lists, `OnlyShowIn`/`NotShowIn`, `TryExec`, localised names) and launches with the `Exec` field codes; "Choose another app…" is the desktop portal's chooser. Windows uses the Shell's association handlers (`SHAssocEnumHandlers`, like Explorer) and `SHOpenWithDialog`. macOS (v1.1): the default app only. The last 3 choices per type come first. The stutter hint's "Open with VLC" uses the same path.
 - **Delete → Trash** (Del, toolbar): confirmation dialog with "Don't ask again", the next item is shown, a 6 s **Undo** toast and **Ctrl+Z**. Linux: our own freedesktop Trash implementation (home trash and per-drive `.Trash-$uid`, exact restore); Windows: Recycle Bin with restore (`trash` crate); macOS: Trash without Undo. Never deletes permanently.

@@ -159,6 +159,15 @@ jobs:
           cargo build --release --locked -p kinora_platform --example clipboard_read
           bash xtask/scripts/headless-file-actions.sh target/release/kinora test_data/images smoke/file-actions target/release/examples/clipboard_read
 
+      # Phase 6: edit mode — crop drag, rotate, sliders, undo/redo, Save a copy (EXIF kept),
+      # lossless rotation, Discard, Save over the original, HEIC → JPEG copy.
+      - name: Headless edit test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -c "import PIL" 2>/dev/null || sudo apt-get install -y --no-install-recommends python3-pil
+          cargo build --release --locked -p kinora_edit --example image_info
+          bash xtask/scripts/headless-edit.sh target/release/kinora test_data/images smoke/edit target/release/examples/image_info
+
       - name: Upload smoke screenshots
         if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@v7

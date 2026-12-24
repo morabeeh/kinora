@@ -769,3 +769,11 @@ Where the built UI differs from the draft above, and why:
 16. **Error card:** Enter opens "Open with…" (handled by the window, since an element created later can't take focus in its `init` here); both buttons are reachable with Tab. The buttons are hidden when the file itself is gone.
 17. **Toasts with an action** ("Moved to Trash · Undo") stay 6 s; under backend B the text reads "Moved to Trash · Ctrl+Z to undo" in the top bar.
 18. **Focus rule:** when a menu, the rename field or the dialog closes, keyboard focus returns to the viewer (otherwise the destroyed menu row kept it and shortcuts stopped working).
+
+### Phase 6 additions (2026-12-24)
+
+19. **Edit bar:** `[←] name … [↶][↷][Reset] [note] [Save] [Save a copy]`. "Save" is a plain button next to "Save a copy" (not the `Save ▾` menu): one click less, and it is hidden for formats that can only be saved as a copy (HEIC, AVIF, JPEG XL, TIFF, animations), where the note "Saved as a JPEG or PNG copy" takes its place. While saving the buttons become "Saving… 42 %" with a progress bar and Cancel.
+20. **Side panel tabs** use the same segmented control as Settings; aspect presets are two rows of it. Sliders are one template filled from Rust (binary size); their values show signed ("+12").
+21. **Crop frame:** the four dimmed rectangles are the same in Normal and Lite (60 % black; Slint's software renderer blends them fine). Arrow keys move the whole frame (there is no per-handle keyboard focus). Enter switches to Adjust to show the cropped result.
+22. **After saving** edit mode closes and the saved file is shown (a copy is inserted into the folder list at once).
+23. **Unsaved edits** dialog: Cancel · Discard · **Save a copy** (default). Closing the window or Ctrl+Q while editing asks the same and quits afterwards.
