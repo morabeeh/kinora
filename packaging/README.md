@@ -34,7 +34,7 @@ Test the AppImage: `bash xtask/scripts/test-appimage.sh target/packages/Kinora-*
 ## Flatpak
 - `flatpak/io.github.morabeeh.Kinora.yml`, runtime `org.freedesktop.Platform//25.08` + `rust-stable` SDK extension. libde265 → libheif (HEVC built in, no plugin loading), libass → libplacebo (OpenGL) → mpv (`libmpv` only) are built from **pinned git tags + commits**; FFmpeg comes from the runtime (its codecs-extra extension adds H.264/HEVC). All are shared libraries in `/app/lib` (LGPL, dynamic).
 - `flatpak/cargo-sources.json` (the vendored crates; the build runs `cargo --offline`) is **generated** from `Cargo.lock` by `flatpak-cargo-generator.py` (pinned commit + SHA-256 in CI) and git-ignored, so it can never go stale against `Cargo.lock`. A Flathub submission needs it committed in the Flathub repository.
-- Build locally (needs network to Flathub): see the comment at the top of the manifest; CI's "Flatpak (Linux)" job does the same, installs the bundle and starts it under Xvfb.
+- Build locally (needs network to Flathub): see the comment at the top of the manifest; CI's "Flatpak (Linux)" job does the same, installs the bundle and starts it under Xvfb. The bundle (`kinora.flatpak`) is ~13 MB; the Freedesktop runtime comes from Flathub. The build machine needs `librsvg2-common` (AppStream compose renders the SVG icon) and `elfutils`.
 
 ## Rules these packages follow
 - **No hijacking:** installing registers Kinora for its photo and video types ("Open with" lists, Windows "Default apps" page, macOS `LSHandlerRank` Alternate) but never makes it the default. Users choose with Settings → General → "Set Kinora as default viewer…".
