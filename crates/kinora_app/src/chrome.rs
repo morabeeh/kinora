@@ -74,6 +74,19 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Edit (photos)",
+        &[
+            ("E, Ctrl+E", "Edit the photo"),
+            ("C / A", "Crop / Adjust"),
+            ("Arrows (Shift: ×10)", "Move the crop frame"),
+            ("Enter", "Apply the crop"),
+            ("\\ (hold)", "Compare with the original"),
+            ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+            ("Ctrl+S", "Save a copy"),
+            ("Esc", "Back to the viewer"),
+        ],
+    ),
+    (
         "Videos",
         &[
             ("Space, K", "Play / pause"),

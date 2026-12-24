@@ -24,6 +24,20 @@ pub fn to_px(value: f64) -> u32 {
     value.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
+/// Narrows a value for a Slint `float` property (UI positions, slider values, degrees).
+/// Out-of-range values saturate; NaN becomes 0.
+#[must_use]
+pub fn to_ui(value: f64) -> f32 {
+    // f64 → f32 has no `From`/`TryFrom`; `as` saturates, which is what the UI wants.
+    #[allow(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "UI values need f32 precision only; `as` saturates out-of-range values"
+    )]
+    let narrow = if value.is_nan() { 0.0 } else { value as f32 };
+    narrow
+}
+
 /// A size in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Size {

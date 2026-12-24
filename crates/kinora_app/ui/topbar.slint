@@ -64,6 +64,7 @@ export component TopBar inherits Rectangle {
     in property <bool> hint-actions;    // the hint offers "Open with VLC"
     in property <bool> file-actions;    // the item is a file on disk (Delete, Open with…)
     in property <bool> open-with-open;
+    in property <bool> can-edit;         // a photo that can be edited (Phase 6)
     // Inline rename (F2, UI_SPEC §3.12): the name becomes a text field.
     in property <bool> renaming;
     in property <string> rename-text;
@@ -215,6 +216,7 @@ export component TopBar inherits Rectangle {
 
         ButtonRow {
             property <ToolButton> delete: { icon: Icons.delete, label: @tr("Move to Trash"), shortcut: "Del", command: "delete" };
+            property <ToolButton> edit: { icon: Icons.edit, text: @tr("Edit"), label: @tr("Edit"), shortcut: "E", command: "edit" };
             property <ToolButton> open-with: {
                 icon: Icons.open, text: @tr("Open with"), label: @tr("Open with another app"),
                 command: "open-with", checked: root.open-with-open };
@@ -230,8 +232,9 @@ export component TopBar inherits Rectangle {
                 label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
             buttons: !root.has-item ? [self.more, self.full]
                 : !root.file-actions ? (root.wide ? [self.info, self.film, self.more, self.full] : [self.info, self.more, self.full])
-                : root.wide ? [self.delete, self.info, self.open-with, self.film, self.more, self.full]
-                : [self.delete, self.info, self.more, self.full];
+                : root.wide ? (root.can-edit ? [self.delete, self.edit, self.info, self.open-with, self.film, self.more, self.full]
+                    : [self.delete, self.info, self.open-with, self.film, self.more, self.full])
+                : (root.can-edit ? [self.delete, self.edit, self.info, self.more, self.full] : [self.delete, self.info, self.more, self.full]);
             clicked(c) => { root.command(c); }
         }
     }

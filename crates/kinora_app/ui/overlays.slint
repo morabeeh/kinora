@@ -137,12 +137,14 @@ export component ConfirmDialog inherits Rectangle {
     in property <string> message;
     in property <string> confirm-text;
     in property <string> check-text;       // "Don't ask again" (empty = no check box)
+    in property <string> extra-text;       // a middle button ("Discard"; empty = none)
     in-out property <bool> checked;
     callback confirm(bool);
     callback cancel();
-    // 0 = check box, 1 = Cancel, 2 = confirm (default). The window routes keys here
+    callback extra();
+    // 0 = check box, 1 = Cancel, 2 = extra, 3 = confirm (default). The window routes keys here
     // through `key` (see AppWindow.dialog-key), so the dialog works whatever has focus.
-    in-out property <int> focused: 2;
+    in-out property <int> focused: 3;
     callback key(string);
     background: Theme.scrim;
     accessible-role: groupbox;
@@ -204,6 +206,17 @@ export component ConfirmDialog inherits Rectangle {
                     }
                     DialogRing { shown: root.focused == 1; owner-width: parent.width; owner-height: parent.height; }
                 }
+                if root.extra-text != "": Rectangle {
+                    width: extra-button.width;
+                    height: extra-button.height;
+                    extra-button := TextButton {
+                        text: root.extra-text;
+                        label: root.extra-text;
+                        focus-on-click: false;
+                        clicked => { root.extra(); }
+                    }
+                    DialogRing { shown: root.focused == 2; owner-width: parent.width; owner-height: parent.height; }
+                }
                 Rectangle {
                     width: ok.width;
                     height: ok.height;
@@ -215,7 +228,7 @@ export component ConfirmDialog inherits Rectangle {
                         focus-on-click: false;
                         clicked => { root.confirm(root.checked); }
                     }
-                    DialogRing { shown: root.focused == 2; owner-width: parent.width; owner-height: parent.height; }
+                    DialogRing { shown: root.focused == 3; owner-width: parent.width; owner-height: parent.height; }
                 }
             }
         }

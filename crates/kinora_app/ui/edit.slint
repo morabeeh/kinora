@@ -1,0 +1,395 @@
+// Edit mode (UI_SPEC §3.8–3.9, §4.4): edit bar, preview canvas with the crop overlay, and
+// the side panel with the Crop and Adjust tabs. Rust renders the preview (a screen-sized
+// proxy, `viewer/edit.rs`); Slint fits it into the canvas and draws the crop frame on top.
+// Every control sends a command string or a value to Rust; nothing is computed here that
+// Rust needs back except pointer positions in normalized image coordinates.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { ButtonRow, TextButton, FocusRing, ChoiceRow, Choice } from "widgets.slint";
+
+// One adjustment slider (Rust fills the list from kinora_edit::Adjustment::ALL).
+export struct EditSlider {
+    key: string,
+    label: string,
+    value: float,     // −100…100
+}
+
+// Everything Rust hands to the edit view in one value (see viewer/edit.rs `push_edit`).
+export struct EditInfo {
+    preview: image,
+    file-name: string,
+    can-undo: bool,
+    can-redo: bool,
+    changed: bool,
+    can-overwrite: bool,
+    ready: bool,
+    saving: bool,
+    save-progress: float,
+    note: string,
+    tab: int,
+    aspect: string,
+    straighten: float,
+    crop-x: float,
+    crop-y: float,
+    crop-w: float,
+    crop-h: float,
+    crop-dragging: bool,
+    size-label: string,
+    sliders: [EditSlider],
+}
+
+// A horizontal slider, −range…range, 0 in the middle. Drag sends `moved(value, true)`
+// and `released()`; ←/→ (Shift: ×10) and a click send single steps; double-click resets.
+component EditSliderControl inherits FocusScope {
+    in property <string> label;
+    in property <float> value;
+    in property <float> range: 100;
+    in property <string> value-text;
+    callback moved(float, bool);     // value, still dragging
+    callback released();
+    callback reset();
+    height: 28px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value-text;
+    accessible-value-minimum: -root.range;
+    accessible-value-maximum: root.range;
+    accessible-action-increment => { root.moved(min(root.range, root.value + 1), false); }
+    accessible-action-decrement => { root.moved(max(-root.range, root.value - 1), false); }
+    property <float> step: 1;
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+            root.moved(min(root.range, root.value + (event.modifiers.shift ? 10 : 1)), false);
+            return accept;
+        }
+        if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+            root.moved(max(-root.range, root.value - (event.modifiers.shift ? 10 : 1)), false);
+            return accept;
+        }
+        if (event.text == Key.Home) { root.reset(); return accept; }
+        reject
+    }
+    function value-at(x: length) -> float {
+        return clamp((x / root.width) * 2 * root.range - root.range, -root.range, root.range);
+    }
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: Theme.round ? 2px : 0px;
+        background: Theme.seek-track;
+    }
+    // Filled part from the centre to the value.
+    Rectangle {
+        y: track.y;
+        height: track.height;
+        x: root.value >= 0 ? root.width / 2 : root.width / 2 * (1 + root.value / root.range);
+        width: abs(root.value) / root.range * root.width / 2;
+        background: Theme.accent;
+    }
+    Rectangle { x: root.width / 2 - 1px; width: 2px; y: track.y - 4px; height: track.height + 8px; background: Theme.text-dim; }
+    Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: Theme.round ? 7px : 2px;
+        x: (root.width - self.width) * (root.value + root.range) / (2 * root.range);
+        y: (parent.height - self.height) / 2;
+        background: Theme.accent;
+    }
+    FocusRing { shown: root.has-focus; owner-width: parent.width; owner-height: parent.height; }
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.focus();
+                root.moved(root.value-at(self.mouse-x), true);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released();
+            }
+        }
+        moved => { if (self.pressed) { root.moved(root.value-at(self.mouse-x), true); } }
+        double-clicked => { root.reset(); }
+    }
+}
+
+// Label, value and slider in one row.
+component SliderRow inherits VerticalLayout {
+    in property <string> label;
+    in property <float> value;
+    in property <float> range: 100;
+    in property <string> value-text;
+    callback moved(float, bool);
+    callback released();
+    callback reset();
+    spacing: 2px;
+    HorizontalLayout {
+        Text { text: root.label; color: Theme.text; horizontal-stretch: 1; }
+        Text { text: root.value-text; color: Theme.text-dim; }
+    }
+    EditSliderControl {
+        label: root.label;
+        value: root.value;
+        range: root.range;
+        value-text: root.value-text;
+        moved(v, d) => { root.moved(v, d); }
+        released => { root.released(); }
+        reset => { root.reset(); }
+    }
+}
+
+export component EditView inherits Rectangle {
+    in property <image> preview;             // rendered by Rust, physical pixels
+    in property <string> file-name;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> changed;              // something to save / reset
+    in property <bool> can-overwrite;        // "Save" (overwrite) allowed for this format
+    in property <bool> ready;                // full-resolution original loaded (saving possible)
+    in property <bool> saving;
+    in property <float> save-progress;       // 0..1
+    in property <string> note;               // "Saved as a JPEG copy" (HEIC, AVIF…)
+    in property <int> tab;                   // 0 crop, 1 adjust
+    in property <string> aspect;             // AspectPreset label
+    in property <float> straighten;          // degrees
+    in property <float> crop-x;              // normalized, of the shown frame (crop tab)
+    in property <float> crop-y;
+    in property <float> crop-w: 1;
+    in property <float> crop-h: 1;
+    in property <bool> crop-dragging;
+    in property <string> size-label;         // "3024 × 2016 px"
+    in property <[EditSlider]> sliders;
+    callback command(string);
+    callback aspect-chosen(string);
+    callback slider-moved(string, float, bool);   // key, value, dragging
+    callback slider-released(string);
+    callback slider-reset(string);
+    callback crop-press(float, float, float, float); // nx, ny, tolerance x, y (normalized)
+    callback crop-move(float, float);
+    callback crop-release();
+
+    background: Theme.canvas;
+    accessible-role: groupbox;
+    accessible-label: @tr("Edit");
+
+    // Aspect presets in two rows (values are kinora_edit::AspectPreset labels).
+    property <[[Choice]]> aspect-rows: [
+        [{ label: @tr("Free"), value: "Free" }, { label: @tr("Original"), value: "Original" }, { label: @tr("Square"), value: "Square" }],
+        [{ label: "4:3", value: "4:3" }, { label: "3:2", value: "3:2" }, { label: "16:9", value: "16:9" }, { label: "9:16", value: "9:16" }, { label: "4:5", value: "4:5" }],
+    ];
+
+    // --- canvas geometry (logical px) ---
+    property <length> canvas-x: Theme.space-6;
+    property <length> canvas-y: Theme.bar-height + Theme.space-6;
+    property <length> canvas-w: root.width - Theme.panel-width - 2 * Theme.space-6;
+    property <length> canvas-h: root.height - Theme.bar-height - 2 * Theme.space-6 - 24px;
+    property <length> img-w: root.preview.width * 1phx;
+    property <length> img-h: root.preview.height * 1phx;
+    property <float> fit: root.img-w > 0 && root.img-h > 0 ? min(root.canvas-w / root.img-w, root.canvas-h / root.img-h) : 1;
+    property <length> shown-w: root.img-w * root.fit;
+    property <length> shown-h: root.img-h * root.fit;
+    property <length> shown-x: root.canvas-x + (root.canvas-w - root.shown-w) / 2;
+    property <length> shown-y: root.canvas-y + (root.canvas-h - root.shown-h) / 2;
+    // Crop rectangle on screen.
+    property <length> cx: root.shown-x + root.crop-x * root.shown-w;
+    property <length> cy: root.shown-y + root.crop-y * root.shown-h;
+    property <length> cw: root.crop-w * root.shown-w;
+    property <length> ch: root.crop-h * root.shown-h;
+
+    TouchArea { }  // nothing behind the edit view reacts
+
+    Image {
+        x: root.shown-x;
+        y: root.shown-y;
+        width: root.shown-w;
+        height: root.shown-h;
+        source: root.preview;
+        image-fit: fill;
+        image-rendering: smooth;
+        accessible-role: AccessibleRole.image;
+        accessible-label: root.file-name;
+    }
+
+    // --- crop overlay (crop tab) ---
+    if root.tab == 0 && root.img-w > 0: Rectangle {
+        // Dimmed outside: four rectangles (no blending over the frame itself; Lite-safe).
+        Rectangle { x: root.shown-x; y: root.shown-y; width: root.shown-w; height: root.cy - root.shown-y; background: #00000099; }
+        Rectangle { x: root.shown-x; y: root.cy + root.ch; width: root.shown-w; height: root.shown-y + root.shown-h - root.cy - root.ch; background: #00000099; }
+        Rectangle { x: root.shown-x; y: root.cy; width: root.cx - root.shown-x; height: root.ch; background: #00000099; }
+        Rectangle { x: root.cx + root.cw; y: root.cy; width: root.shown-x + root.shown-w - root.cx - root.cw; height: root.ch; background: #00000099; }
+        // Frame.
+        Rectangle { x: root.cx; y: root.cy; width: root.cw; height: root.ch; border-width: 2px; border-color: #ffffff; }
+        // Rule-of-thirds grid while dragging.
+        if root.crop-dragging: Rectangle {
+            for i in 2: Rectangle { x: root.cx + root.cw * (i + 1) / 3; y: root.cy; width: 1px; height: root.ch; background: #ffffffa0; }
+            for i in 2: Rectangle { x: root.cx; y: root.cy + root.ch * (i + 1) / 3; width: root.cw; height: 1px; background: #ffffffa0; }
+        }
+        // 8 handles: corners and edge midpoints.
+        for h in 8: Rectangle {
+            property <float> fx: h == 0 || h == 6 || h == 7 ? 0 : h == 1 || h == 5 ? 0.5 : 1;
+            property <float> fy: h <= 2 ? 0 : h == 3 || h == 7 ? 0.5 : 1;
+            width: 12px;
+            height: 12px;
+            x: root.cx + root.cw * self.fx - self.width / 2;
+            y: root.cy + root.ch * self.fy - self.height / 2;
+            border-radius: Theme.round ? 6px : 0px;
+            background: #ffffff;
+            border-width: 1px;
+            border-color: #00000080;
+        }
+        TouchArea {
+            x: root.shown-x;
+            y: root.shown-y;
+            width: root.shown-w;
+            height: root.shown-h;
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(event) => {
+                if (event.button != PointerEventButton.left) { return; }
+                if (event.kind == PointerEventKind.down) {
+                    root.crop-press(self.mouse-x / root.shown-w, self.mouse-y / root.shown-h,
+                        14px / root.shown-w, 14px / root.shown-h);
+                } else if (event.kind == PointerEventKind.up) {
+                    root.crop-release();
+                }
+            }
+            moved => {
+                if (self.pressed) { root.crop-move(self.mouse-x / root.shown-w, self.mouse-y / root.shown-h); }
+            }
+        }
+    }
+
+    // Size under the canvas.
+    Text {
+        x: root.canvas-x;
+        y: root.canvas-y + root.canvas-h + Theme.space-2;
+        width: root.canvas-w;
+        text: root.size-label;
+        color: Theme.canvas-text-dim;
+        horizontal-alignment: center;
+        accessible-label: @tr("Size");
+    }
+
+    // --- edit bar ---
+    Rectangle {
+        height: Theme.bar-height;
+        background: Theme.bar-solid;
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bar-border; }
+        HorizontalLayout {
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
+            padding-top: (Theme.bar-height - Theme.button-height) / 2;
+            padding-bottom: (Theme.bar-height - Theme.button-height) / 2;
+            spacing: Theme.space-1;
+            ButtonRow {
+                buttons: [
+                    { icon: Icons.arrow-left, label: @tr("Back to the viewer"), shortcut: "Esc", command: "back" },
+                ];
+                clicked(c) => { root.command(c); }
+            }
+            Text {
+                text: root.file-name;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 60px;
+            }
+            ButtonRow {
+                buttons: [
+                    { icon: Icons.arrow-undo, label: @tr("Undo"), shortcut: "Ctrl+Z", command: "undo", disabled: !root.can-undo },
+                    { icon: Icons.arrow-redo, label: @tr("Redo"), shortcut: "Ctrl+Y", command: "redo", disabled: !root.can-redo },
+                    { icon: Icons.arrow-reset, text: @tr("Reset"), label: @tr("Reset all edits"), command: "reset", disabled: !root.changed },
+                ];
+                clicked(c) => { root.command(c); }
+            }
+            Rectangle { width: Theme.space-4; }
+            if root.saving: HorizontalLayout {
+                spacing: Theme.space-2;
+                Text { text: @tr("Saving…") + " " + round(root.save-progress * 100) + " %"; color: Theme.text; vertical-alignment: center; }
+                Rectangle {
+                    width: 120px;
+                    height: 4px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.seek-track;
+                    Rectangle { x: 0; width: parent.width * root.save-progress; background: Theme.accent; }
+                }
+                TextButton { text: @tr("Cancel"); label: @tr("Cancel saving"); clicked => { root.command("cancel-save"); } }
+            }
+            if !root.saving && root.note != "": Text { text: root.note; color: Theme.text-dim; vertical-alignment: center; font-size: Theme.font-size-small; }
+            if !root.saving && root.can-overwrite: TextButton {
+                text: @tr("Save");
+                label: @tr("Save (replace the original)");
+                enabled: root.changed && root.ready;
+                clicked => { root.command("save"); }
+            }
+            if !root.saving: TextButton {
+                text: @tr("Save a copy");
+                label: @tr("Save a copy");
+                shortcut: "Ctrl+S";
+                primary: true;
+                enabled: root.changed && root.ready;
+                clicked => { root.command("save-copy"); }
+            }
+        }
+    }
+
+    // --- side panel ---
+    Rectangle {
+        x: root.width - Theme.panel-width;
+        y: Theme.bar-height;
+        width: Theme.panel-width;
+        height: root.height - Theme.bar-height;
+        background: Theme.panel-background;
+        Rectangle { x: 0; width: Theme.border-width; background: Theme.bar-border; }
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            ChoiceRow {
+                label: @tr("Edit tools");
+                choices: [{ label: @tr("Crop"), value: "0" }, { label: @tr("Adjust"), value: "1" }];
+                selected: root.tab == 0 ? "0" : "1";
+                chosen(v) => { root.command(v == "0" ? "tab-crop" : "tab-adjust"); }
+            }
+            if root.tab == 0: VerticalLayout {
+                spacing: Theme.space-3;
+                Text { text: @tr("Aspect ratio"); color: Theme.text-dim; font-size: Theme.font-size-small; }
+                for row in root.aspect-rows: ChoiceRow {
+                    label: @tr("Aspect ratio");
+                    choices: row;
+                    selected: root.aspect;
+                    chosen(v) => { root.aspect-chosen(v); }
+                }
+                Text { text: @tr("Rotate and flip"); color: Theme.text-dim; font-size: Theme.font-size-small; }
+                ButtonRow {
+                    buttons: [
+                        { icon: Icons.arrow-rotate-counterclockwise, label: @tr("Rotate left"), shortcut: "Shift+R", command: "rotate-left" },
+                        { icon: Icons.arrow-rotate-clockwise, label: @tr("Rotate right"), shortcut: "R", command: "rotate-right" },
+                        { icon: Icons.flip-horizontal, label: @tr("Flip horizontally"), command: "flip-h" },
+                        { icon: Icons.flip-vertical, label: @tr("Flip vertically"), command: "flip-v" },
+                    ];
+                    clicked(c) => { root.command(c); }
+                }
+                SliderRow {
+                    label: @tr("Straighten");
+                    range: 45;
+                    value: root.straighten;
+                    value-text: round(root.straighten * 10) / 10 + "°";
+                    moved(v, d) => { root.slider-moved("straighten", v, d); }
+                    released => { root.slider-released("straighten"); }
+                    reset => { root.slider-reset("straighten"); }
+                }
+                Text { text: @tr("Drag the corners or edges of the frame. Arrow keys move it (Shift: faster)."); color: Theme.text-dim; font-size: Theme.font-size-small; wrap: word-wrap; }
+            }
+            if root.tab == 1: VerticalLayout {
+                spacing: Theme.space-3;
+                for s in root.sliders: SliderRow {
+                    label: s.label;
+                    value: s.value;
+                    value-text: (s.value > 0 ? "+" : "") + round(s.value);
+                    moved(v, d) => { root.slider-moved(s.key, v, d); }
+                    released => { root.slider-released(s.key); }
+                    reset => { root.slider-reset(s.key); }
+                }
+                Text { text: @tr("Double-click a slider to reset it. Hold \\ to compare with the original."); color: Theme.text-dim; font-size: Theme.font-size-small; wrap: word-wrap; }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}

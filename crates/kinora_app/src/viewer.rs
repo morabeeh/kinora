@@ -30,6 +30,8 @@ use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
 
 mod actions;
+mod crop_drag;
+mod edit;
 mod save_as;
 
 /// What a background job produces.
@@ -142,6 +144,10 @@ pub struct Viewer {
     software_renderer: bool,
     /// Phase 5 file actions (Open with, Trash + Undo, rename, folder watching).
     actions: actions::FileActions,
+    /// The open in-window dialog, if any.
+    dialog: Option<edit::Dialog>,
+    /// Edit mode (Phase 6).
+    edit: Option<edit::EditSession>,
 }
 
 /// A running slideshow (F5).
@@ -271,6 +277,8 @@ pub fn install(
         os_animations: None,
         software_renderer: options.software_renderer,
         actions: actions::FileActions::default(),
+        dialog: None,
+        edit: None,
         settings,
         hardware,
         budgets,
@@ -1531,6 +1539,10 @@ impl Viewer {
     /// slideshow → full screen. Returns `true` when something was closed.
     pub fn escape(&mut self) -> bool {
         if self.escape_actions() {
+            return true;
+        }
+        if self.edit.is_some() {
+            let _ = self.request_leave_edit(false);
             return true;
         }
         let Some(ui) = self.ui() else { return false };

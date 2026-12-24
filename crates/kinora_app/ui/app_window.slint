@@ -6,10 +6,11 @@ import { TopBar } from "topbar.slint";
 import { Filmstrip } from "filmstrip.slint";
 import { InfoPanel, MoreMenu } from "panels.slint";
 import { SettingsPage } from "settings_page.slint";
+import { EditView, EditInfo, EditSlider } from "edit.slint";
 import { ConfirmDialog, EmptyScreen, ErrorCard, ShortcutsOverlay, Toast } from "overlays.slint";
 import { FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard } from "types.slint";
 
-export { Theme, MenuItem, MenuEntry, FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard }
+export { Theme, MenuItem, MenuEntry, EditInfo, EditSlider, FilmItem, InfoSection, InfoRow, RecentItem, ShortcutGroup, ShortcutRow, SettingRow, PerformanceCard }
 
 // A small text button inside the stutter hint.
 component TopBarHintButton inherits Rectangle {
@@ -101,6 +102,8 @@ export component AppWindow inherits Window {
     in property <string> confirm-title;
     in property <string> confirm-message;
     in property <string> confirm-button;
+    in property <string> confirm-check;    // check box text ("" = none)
+    in property <string> confirm-extra;    // middle button ("Discard"; "" = none)
     in property <string> rename-text;
     in property <bool> default-helper;
     in property <int> rename-select;
@@ -113,6 +116,8 @@ export component AppWindow inherits Window {
     in-out property <bool> more-open;
     in-out property <bool> open-with-open;
     in-out property <bool> renaming;
+    in-out property <bool> editing;        // edit mode (Phase 6) covers the viewer
+    in property <EditInfo> edit;
     in-out property <bool> chrome-shown: true;
     in-out property <int> settings-section <=> settings.section;
     in-out property <string> video-menu <=> transport.open-menu;
@@ -168,8 +173,18 @@ export component AppWindow inherits Window {
     callback video-hover(float);
     callback video-set-volume(float);
     callback rename-done(bool, string);
-    callback confirmed(bool);                        // delete confirmed; "don't ask again"
+    callback confirmed(bool);                        // dialog confirmed; "don't ask again"
     callback confirm-cancelled();
+    callback confirm-extra-clicked();
+    callback key-up(string);                         // key released (edit: \\ to compare)
+    callback edit-command(string);
+    callback edit-aspect(string);
+    callback edit-slider(string, float, bool);
+    callback edit-slider-released(string);
+    callback edit-slider-reset(string);
+    callback crop-press(float, float, float, float);
+    callback crop-move(float, float);
+    callback crop-release();
 
     changed width => { root.resized(); }
     changed height => { root.resized(); }
@@ -199,36 +214,36 @@ export component AppWindow inherits Window {
         scope.focus();
     }
 
-    // Keys while the delete confirmation is open (focus stays in the dialog, UI_SPEC §3.12).
-    property <int> confirm-focus: 2;
+    // Keys while the dialog is open (focus stays in the dialog, UI_SPEC §3.12).
+    // Positions: 0 check box, 1 Cancel, 2 extra button, 3 confirm (default).
+    property <int> confirm-focus: 3;
     property <bool> confirm-checked;
-    // A menu row that disappears under the pointer must not leave its tooltip behind.
-    // The focused menu row is destroyed with the menu: give the keyboard back to the viewer.
-    changed menu-open => {
-        Tip.pending = "";
-        Tip.text = "";
-        if (!root.menu-open && !root.renaming && !root.confirm-open && !root.settings-open && !root.shortcuts-open) {
-            scope.focus();
+    changed confirm-open => { root.confirm-focus = 3; root.confirm-checked = false; }
+    function confirm-has(i: int) -> bool {
+        return i == 1 || i == 3 || (i == 0 && root.confirm-check != "") || (i == 2 && root.confirm-extra != "");
+    }
+    function confirm-step(forward: bool) {
+        root.confirm-focus = forward ? Math.mod(root.confirm-focus + 1, 4) : Math.mod(root.confirm-focus + 3, 4);
+        if (!root.confirm-has(root.confirm-focus)) {
+            root.confirm-focus = forward ? Math.mod(root.confirm-focus + 1, 4) : Math.mod(root.confirm-focus + 3, 4);
+        }
+        if (!root.confirm-has(root.confirm-focus)) {
+            root.confirm-focus = forward ? Math.mod(root.confirm-focus + 1, 4) : Math.mod(root.confirm-focus + 3, 4);
         }
     }
-    changed video-menu => {
-        if (root.video-menu == "" && !root.menu-open && !root.renaming && !root.confirm-open && !root.settings-open) {
-            scope.focus();
-        }
-    }
-    changed confirm-open => { root.confirm-focus = 2; root.confirm-checked = false; }
     function dialog-key(text: string) {
         if (text == Key.Escape) { root.confirm-cancelled(); return; }
         if (text == Key.Return || text == " ") {
             if (root.confirm-focus == 0) { root.confirm-checked = !root.confirm-checked; }
             else if (root.confirm-focus == 1) { root.confirm-cancelled(); }
+            else if (root.confirm-focus == 2) { root.confirm-extra-clicked(); }
             else { root.confirmed(root.confirm-checked); }
             return;
         }
         if (text == Key.Tab || text == Key.RightArrow || text == Key.DownArrow) {
-            root.confirm-focus = root.confirm-focus >= 2 ? 0 : root.confirm-focus + 1;
+            root.confirm-step(true);
         } else if (text == Key.Backtab || text == Key.LeftArrow || text == Key.UpArrow) {
-            root.confirm-focus = root.confirm-focus <= 0 ? 2 : root.confirm-focus - 1;
+            root.confirm-step(false);
         }
     }
 
@@ -288,6 +303,10 @@ export component AppWindow inherits Window {
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
                 return accept;
             }
+            reject
+        }
+        key-released(event) => {
+            if (root.editing) { root.key-up(event.text); }
             reject
         }
 
@@ -479,6 +498,7 @@ export component AppWindow inherits Window {
             solid: root.backend-b;
             more-open: root.more-open;
             file-actions: root.file-actions;
+            can-edit: root.state == CanvasState.image && root.file-actions;
             open-with-open: root.open-with-open;
             renaming: root.renaming;
             rename-text: root.rename-text;
@@ -528,6 +548,7 @@ export component AppWindow inherits Window {
 
         // Toast ("End of folder"…), above the bottom chrome. Backend B: in the top bar.
         if root.toast != "" && !root.backend-b: Toast {
+            z: 5;  // above the edit view
             text: root.toast;
             action: root.toast-action;
             action-clicked => { root.command("undo"); }
@@ -542,6 +563,42 @@ export component AppWindow inherits Window {
             // Click outside closes the menu.
             clicked => { root.more-open = false; root.open-with-open = false; }
         }
+        // Edit mode (Phase 6): covers the viewer; the dialog and toasts draw above it.
+        if root.editing: EditView {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            preview: root.edit.preview;
+            file-name: root.edit.file-name;
+            can-undo: root.edit.can-undo;
+            can-redo: root.edit.can-redo;
+            changed: root.edit.changed;
+            can-overwrite: root.edit.can-overwrite;
+            ready: root.edit.ready;
+            saving: root.edit.saving;
+            save-progress: root.edit.save-progress;
+            note: root.edit.note;
+            tab: root.edit.tab;
+            aspect: root.edit.aspect;
+            straighten: root.edit.straighten;
+            crop-x: root.edit.crop-x;
+            crop-y: root.edit.crop-y;
+            crop-w: root.edit.crop-w;
+            crop-h: root.edit.crop-h;
+            crop-dragging: root.edit.crop-dragging;
+            size-label: root.edit.size-label;
+            sliders: root.edit.sliders;
+            command(c) => { root.edit-command(c); }
+            aspect-chosen(a) => { root.edit-aspect(a); }
+            slider-moved(k, v, d) => { root.edit-slider(k, v, d); }
+            slider-released(k) => { root.edit-slider-released(k); }
+            slider-reset(k) => { root.edit-slider-reset(k); }
+            crop-press(x, y, tx, ty) => { root.crop-press(x, y, tx, ty); }
+            crop-move(x, y) => { root.crop-move(x, y); }
+            crop-release => { root.crop-release(); }
+        }
+
         // One menu instance for both (Slint inlines every instance: binary size).
         if root.menu-open: MoreMenu {
             as-panel: root.backend-b;
@@ -564,7 +621,9 @@ export component AppWindow inherits Window {
             title: root.confirm-title;
             message: root.confirm-message;
             confirm-text: root.confirm-button;
-            check-text: @tr("Don't ask again");
+            check-text: root.confirm-check;
+            extra-text: root.confirm-extra;
+            extra => { root.confirm-extra-clicked(); }
             focused <=> root.confirm-focus;
             checked <=> root.confirm-checked;
             key(text) => { root.dialog-key(text); }

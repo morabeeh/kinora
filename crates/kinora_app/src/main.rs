@@ -264,7 +264,11 @@ fn handle_global_key(window: &slint::Weak<ui::AppWindow>, text: &str, ctrl: bool
             true
         }
         "q" | "Q" | "w" | "W" if ctrl => {
-            let _ = slint::quit_event_loop();
+            // In edit mode with unsaved edits this asks first (and quits afterwards).
+            let asking = with_viewer_result(|v| v.request_leave_edit(true)).unwrap_or(false);
+            if !asking && !ui.get_editing() {
+                let _ = slint::quit_event_loop();
+            }
             true
         }
         "," if ctrl => {
@@ -308,6 +312,9 @@ fn handle_key(
     if ui.get_settings_open() || ui.get_shortcuts_open() || ui.get_renaming() {
         return false;
     }
+    if ui.get_editing() {
+        return handle_edit_key(text, ctrl, shift);
+    }
     if video::is_active() && handle_video_key(text, ctrl, shift) {
         return true;
     }
@@ -330,6 +337,7 @@ fn handle_key(
         "c" | "C" if ctrl && shift => with_viewer(viewer::Viewer::copy_path),
         "c" | "C" if ctrl => with_viewer(viewer::Viewer::copy_image),
         "s" | "S" if ctrl => with_viewer(viewer::Viewer::save_as),
+        "e" | "E" => with_viewer(viewer::Viewer::enter_edit),
         _ if is_key(text, Key::F5) => toggle_slideshow(window),
         _ if is_key(text, Key::Return) && alt => with_viewer(viewer::Viewer::toggle_info),
         // Enter on the error card = its first button, "Open with…" (UI_SPEC §3.6).
@@ -539,6 +547,80 @@ fn wire_callbacks(window: &ui::AppWindow) {
     });
 }
 
+/// Callbacks of the edit view (Phase 6).
+fn wire_edit_callbacks(window: &ui::AppWindow) {
+    window.on_edit_command(|c| with_viewer(move |v| v.edit_command(c.as_str())));
+    window.on_edit_aspect(|a| with_viewer(move |v| v.edit_aspect(a.as_str())));
+    window.on_edit_slider(|key, value, dragging| {
+        with_viewer(move |v| v.edit_slider(key.as_str(), value, dragging));
+    });
+    window.on_edit_slider_released(|_| with_viewer(viewer::Viewer::edit_slider_released));
+    window.on_edit_slider_reset(|key| with_viewer(move |v| v.edit_slider_reset(key.as_str())));
+    window.on_crop_press(|x, y, tx, ty| {
+        let (x, y, tx, ty) = (f64::from(x), f64::from(y), f64::from(tx), f64::from(ty));
+        with_viewer(move |v| v.crop_press(x, y, tx, ty));
+    });
+    window.on_crop_move(|x, y| {
+        let (x, y) = (f64::from(x), f64::from(y));
+        with_viewer(move |v| v.crop_move(x, y));
+    });
+    window.on_crop_release(|| with_viewer(viewer::Viewer::crop_release));
+    window.on_key_up(|text| {
+        if text.as_str() == "\\" {
+            with_viewer(|v| v.edit_compare(false));
+        }
+    });
+    // The window's close button with unsaved edits asks first (UI_SPEC §3.12).
+    window.window().on_close_requested(|| {
+        let keep = with_viewer_result(viewer::Viewer::close_requested).unwrap_or(false);
+        if keep {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+}
+
+/// Keys in edit mode (`UI_SPEC.md` §4.4). Returns whether the key was used.
+fn handle_edit_key(text: &str, ctrl: bool, shift: bool) -> bool {
+    let left = is_key(text, Key::LeftArrow);
+    let right = is_key(text, Key::RightArrow);
+    let up = is_key(text, Key::UpArrow);
+    let down = is_key(text, Key::DownArrow);
+    match text {
+        "z" | "Z" if ctrl && shift => with_viewer(viewer::Viewer::edit_redo),
+        "z" | "Z" if ctrl => with_viewer(viewer::Viewer::edit_undo),
+        "y" | "Y" if ctrl => with_viewer(viewer::Viewer::edit_redo),
+        "s" | "S" if ctrl => with_viewer(|v| v.edit_command("save-copy")),
+        _ if ctrl => return false,
+        "c" | "C" => with_viewer(|v| v.edit_command("tab-crop")),
+        "a" | "A" => with_viewer(|v| v.edit_command("tab-adjust")),
+        "r" => with_viewer(|v| v.edit_command("rotate-right")),
+        "R" => with_viewer(|v| v.edit_command("rotate-left")),
+        "\\" => with_viewer(|v| v.edit_compare(true)),
+        _ if is_key(text, Key::Return) => with_viewer(viewer::Viewer::edit_enter),
+        _ if left || right || up || down => {
+            let dx = if left {
+                -1.0
+            } else if right {
+                1.0
+            } else {
+                0.0
+            };
+            let dy = if up {
+                -1.0
+            } else if down {
+                1.0
+            } else {
+                0.0
+            };
+            with_viewer(move |v| v.crop_nudge(dx, dy, shift));
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Toolbar/menu commands of the Phase 5 file actions.
 fn file_command(command: &str) {
     match command {
@@ -554,6 +636,7 @@ fn file_command(command: &str) {
         "show-in-folder" => with_viewer(viewer::Viewer::show_in_folder),
         "wallpaper" => with_viewer(viewer::Viewer::set_wallpaper),
         "save-as" => with_viewer(viewer::Viewer::save_as),
+        "edit" => with_viewer(viewer::Viewer::enter_edit),
         "" => {}
         other => {
             if let Some(Ok(index)) = other.strip_prefix("app:").map(str::parse::<usize>) {
@@ -586,8 +669,10 @@ fn wire_chrome_callbacks(window: &ui::AppWindow) {
     window.on_rename_done(|accepted, text| {
         with_viewer(move |v| v.finish_rename(accepted, text.as_str()));
     });
-    window.on_confirmed(|dont_ask| with_viewer(move |v| v.confirm_delete(dont_ask)));
-    window.on_confirm_cancelled(|| with_viewer(viewer::Viewer::cancel_delete));
+    window.on_confirmed(|dont_ask| with_viewer(move |v| v.dialog_confirmed(dont_ask)));
+    window.on_confirm_cancelled(|| with_viewer(viewer::Viewer::dialog_cancelled));
+    window.on_confirm_extra_clicked(|| with_viewer(viewer::Viewer::dialog_extra));
+    wire_edit_callbacks(window);
     window.on_open_recent(|path| {
         let path = PathBuf::from(path.as_str());
         with_viewer(move |v| v.open(&path));

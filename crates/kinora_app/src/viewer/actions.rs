@@ -572,44 +572,90 @@ impl Viewer {
             self.delete_now();
             return;
         }
-        let Some(ui) = self.ui() else { return };
         self.pause_video();
-        ui.set_more_open(false);
-        ui.set_open_with_open(false);
-        ui.set_confirm_title(
-            format!("{} \"{}\" {}", tr("Move"), item.name, tr("to the Trash?")).into(),
-        );
-        ui.set_confirm_message(
+        let name = item.name;
+        self.show_dialog(
+            super::edit::Dialog::Delete,
+            &format!("{} \"{name}\" {}", tr("Move"), tr("to the Trash?")),
             if trash::can_undo() {
                 tr("You can restore it from the Trash, or press Ctrl+Z right away.")
             } else {
                 tr("You can restore it from the Trash.")
-            }
-            .into(),
+            },
+            tr("Don't ask again"),
+            "",
+            tr("Move to Trash"),
         );
-        ui.set_confirm_button(tr("Move to Trash").into());
-        ui.set_confirm_open(true);
     }
 
-    /// The confirmation's "Move to Trash" (`dont_ask`: turn the confirmation off).
-    pub fn confirm_delete(&mut self, dont_ask: bool) {
+    /// Opens the shared in-window dialog (`ConfirmDialog`).
+    pub(super) fn show_dialog(
+        &mut self,
+        kind: super::edit::Dialog,
+        title: &str,
+        message: &str,
+        check: &str,
+        extra: &str,
+        confirm: &str,
+    ) {
+        let Some(ui) = self.ui() else { return };
+        ui.set_more_open(false);
+        ui.set_open_with_open(false);
+        ui.set_confirm_title(title.into());
+        ui.set_confirm_message(message.into());
+        ui.set_confirm_check(check.into());
+        ui.set_confirm_extra(extra.into());
+        ui.set_confirm_button(confirm.into());
+        ui.set_confirm_open(true);
+        self.dialog = Some(kind);
+    }
+
+    fn close_dialog(&mut self) -> Option<super::edit::Dialog> {
         if let Some(ui) = self.ui() {
             ui.set_confirm_open(false);
             ui.invoke_focus_canvas();
         }
+        self.dialog.take()
+    }
+
+    /// The dialog's main button (`dont_ask`: its check box).
+    pub fn dialog_confirmed(&mut self, dont_ask: bool) {
+        use super::edit::Dialog;
+        match self.close_dialog() {
+            Some(Dialog::Delete) => self.confirm_delete(dont_ask),
+            Some(Dialog::Overwrite) => self.confirm_overwrite(dont_ask),
+            Some(Dialog::Unsaved { quit }) => {
+                if let Some(edit) = self.edit.as_mut() {
+                    edit.quit_after_save = quit;
+                }
+                self.save_edit(false);
+            }
+            None => {}
+        }
+    }
+
+    /// The dialog's middle button ("Discard").
+    pub fn dialog_extra(&mut self) {
+        if let Some(super::edit::Dialog::Unsaved { quit }) = self.close_dialog() {
+            self.leave_edit_now();
+            if quit {
+                let _ = slint::quit_event_loop();
+            }
+        }
+    }
+
+    /// Cancel / Esc.
+    pub fn dialog_cancelled(&mut self) {
+        let _ = self.close_dialog();
+    }
+
+    /// "Move to Trash" in the dialog (`dont_ask`: turn the confirmation off).
+    fn confirm_delete(&mut self, dont_ask: bool) {
         if dont_ask {
             self.settings.confirm_delete = false;
             crate::settings_store::save(&self.settings_with_video());
         }
         self.delete_now();
-    }
-
-    /// The confirmation was cancelled (button or Esc).
-    pub fn cancel_delete(&mut self) {
-        if let Some(ui) = self.ui() {
-            ui.set_confirm_open(false);
-            ui.invoke_focus_canvas();
-        }
     }
 
     fn delete_now(&mut self) {
@@ -721,7 +767,7 @@ impl Viewer {
     pub fn escape_actions(&mut self) -> bool {
         let Some(ui) = self.ui() else { return false };
         if ui.get_confirm_open() {
-            self.cancel_delete();
+            self.dialog_cancelled();
         } else if ui.get_open_with_open() {
             ui.set_open_with_open(false);
         } else if ui.get_renaming() {

@@ -204,6 +204,8 @@ pub struct Settings {
     pub slideshow: SlideshowSettings,
     /// JPEG quality for Save as / Convert and edited copies (50–100).
     pub jpeg_quality: u32,
+    /// Ask before "Save" replaces an original (edit mode; "Don't ask again" turns it off).
+    pub confirm_overwrite: bool,
 }
 
 impl Default for Settings {
@@ -230,6 +232,7 @@ impl Default for Settings {
             filmstrip: false,
             slideshow: SlideshowSettings::default(),
             jpeg_quality: 92,
+            confirm_overwrite: true,
         }
     }
 }
