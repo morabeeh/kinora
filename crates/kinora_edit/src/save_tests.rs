@@ -482,11 +482,14 @@ mod fuzz_regressions {
 
     #[test]
     fn webp_metadata_chunk_claiming_gigabytes_is_not_read() {
-        let bytes = std::fs::read(corrupt("webp-exif-claims-3gb.webp")).unwrap();
-        assert_eq!(
-            Metadata::read(&bytes, kinora_decode::Format::WebP),
-            Metadata::default()
-        );
+        for name in ["webp-exif-claims-3gb.webp", "webp-anmf-xmp-claims-3gb.webp"] {
+            let bytes = std::fs::read(corrupt(name)).unwrap();
+            assert_eq!(
+                Metadata::read(&bytes, kinora_decode::Format::WebP),
+                Metadata::default(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
