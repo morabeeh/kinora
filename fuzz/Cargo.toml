@@ -1,0 +1,100 @@
+# Fuzz targets for Kinora (cargo-fuzz / libFuzzer). Outside the main workspace on purpose:
+# it needs a nightly compiler and its own lock file, and must never touch the release
+# build, `cargo xtask check-all` or `cargo deny`. Run with `cargo +nightly fuzz run <target>`
+# from the repository root; see README.md.
+[package]
+name = "kinora_fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own (empty) workspace, so Cargo doesn't treat it as a member of the root one.
+[workspace]
+
+[dependencies]
+# libFuzzer runtime + `fuzz_target!` macro. MIT/Apache-2.0/NCSA, rust-fuzz project.
+libfuzzer-sys = "=0.4.13"
+kinora_decode = { path = "../crates/kinora_decode" }
+kinora_edit = { path = "../crates/kinora_edit" }
+kinora_platform = { path = "../crates/kinora_platform" }
+# Same version as the workspace: its EXIF orientation reader is the reference in edit_metadata.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+
+[profile.release]
+# Symbols for readable crash backtraces; panics must unwind (kinora_decode catches them).
+debug = 1
+panic = "unwind"
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sniff"
+path = "fuzz_targets/sniff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exif"
+path = "fuzz_targets/exif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "desktop_entry"
+path = "fuzz_targets/desktop_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mimeapps"
+path = "fuzz_targets/mimeapps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit_metadata"
+path = "fuzz_targets/edit_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit_jpeg"
+path = "fuzz_targets/edit_jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit_tiff"
+path = "fuzz_targets/edit_tiff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit_png"
+path = "fuzz_targets/edit_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lossless_rotate"
+path = "fuzz_targets/lossless_rotate.rs"
+test = false
+doc = false
+bench = false
