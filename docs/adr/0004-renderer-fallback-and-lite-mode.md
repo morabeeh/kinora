@@ -1,6 +1,6 @@
 # ADR 0004 — UI renderer choice, fallback chain and Lite mode
 
-- **Status:** **Accepted for Windows** (owner, 2026-10-15): Skia (GPU) → Slint software, FemtoVG dropped on Windows; **release-binary budget raised from 25 MB to 30 MB**; **40 MB for builds with Skia** (Windows/macOS) and Skia kept on Windows (owner, 2026-12-22). The Linux default renderer is still *proposed* until the Mint PC run.
+- **Status:** **Accepted for Windows** (owner, 2026-10-15): Skia (GPU) → Slint software, FemtoVG dropped on Windows; **release-binary budget raised from 25 MB to 30 MB**; **40 MB for builds with Skia** (Windows/macOS) and Skia kept on Windows (owner, 2026-12-22); **Skia confirmed as the Windows default renderer** over software (owner, 2026-12-24, UI_SPEC D17). The Linux default renderer is still *proposed* until the Mint PC run.
 - **Deciders:** project owner, Claude Code
 - **Evidence:** `docs/perf.md` (Phase 0, Phase 1 S1, S5–S7), spike code on branch `spike/phase1`.
 
