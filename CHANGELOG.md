@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Phase 4 — UI polish & design system (implemented and tested on Linux in the cloud, start-up tested on Windows/macOS CI; owner check pending)
+- Design spec `docs/design/UI_SPEC.md` (wireframes of every screen in Normal and Lite at 1366×768, shortcut table, theme tokens, icons, motion, accessibility names); the owner asked to proceed without reviewing it first, so its recommendations were adopted as defaults (still open to the owner's review).
+- Theme: light/dark/system tokens with a Lite/software-renderer variant (solid fills, borders instead of shadows, square clipped shapes, no motion), reduce-motion and Windows high contrast; Fluent UI System Icons 1.1.348 (MIT) as SVG.
+- Viewer chrome: new top bar with width classes and a ⋯ More menu; edge arrows; click/idle auto-hide (backend B keeps its bars); one shared tooltip; busy line; toasts announced to screen readers.
+- Filmstrip (F) with lazy thumbnails on their own worker and byte cache, paused while navigating in Lite.
+- Info panel (I, Alt+Enter): file, image, camera (EXIF: lens, exposure, ISO, flash) and GPS with Copy; video facts from mpv.
+- Settings page (Ctrl+,): General, Viewing, Video, Performance (tier card), About (diagnostics); string-keyed binder `kinora_core::settings_ui`; new settings: theme, animations, filmstrip, slideshow.
+- Shortcuts overlay (?, F1), slideshow (F5), start screen with recent files, error card details, Esc closes the innermost thing, Ctrl+R, video keys `[` `]` Backspace S V A.
+- Image and video fit the window minus panels; subtitles are lifted above the overlaid transport bar (`sub-margin-y`); the native video window hides under the Settings page and overlays.
+- Translation plumbing: Slint bundled translations (`translations/<lang>/LC_MESSAGES/kinora_app.po`), language from the OS locale.
+- `kinora_platform::desktop`: reduce motion (GSettings / `SPI_GETCLIENTAREAANIMATION`) and high contrast.
+- Video: mpv's GL rendering gets a clean stencil/colour-mask/pixel-store state.
+- CI: first green builds on Windows and macOS (fixes: Unix-only test imports, Xlib arm, libheif's libde265 decoder on Windows); start-up smoke test on Windows and macOS. `xtask/scripts/headless-ui-shots.sh` for screenshots.
+- Docs: Phase 4 numbers in `docs/perf.md`, `docs/manual-tests/phase4.md` with screenshots, learning notes 19–21.
+
+#### Known issues
+- Linux release binary 31.4 MB, over the 30 MB budget (owner decision, see `docs/perf.md`).
+- Backend A sometimes shows a black picture under Mesa llvmpipe (pre-existing; not the default there; check on a real GPU).
+- Not verified in the cloud: screen reader, reduce motion / high contrast switches, real GPUs, Wayland.
+
 ### Phase 3 — video playback (implemented and tested on Linux in the cloud; owner check on Mint/Windows pending)
 - `kinora_video`: our own minimal libmpv bindings (client API 2.x, dynamically linked), a safe `Player` with an event thread and observed properties, hardened start-up options (no config files, scripts, ytdl, OSC or mpv key bindings), and the three output backends of ADR 0002: A (render API → OpenGL texture in the Slint scene, 150 ms resize debounce), B (mpv in a native child window: X11 via x11rb, Win32), C (software render on its own thread, ≤ 854×480).
 - `kinora_core`: backend order per platform and session, the "may stutter" heuristic, clock/speed helpers, `[video]` settings (autoplay, volume, mute, hardware decoding, arrow keys seek, skip seconds, backend).

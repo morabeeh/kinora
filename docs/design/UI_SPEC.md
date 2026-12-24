@@ -1,6 +1,6 @@
 # Kinora UI specification (Phase 4, step 1)
 
-Status: **approved 2026-12-23** — the owner said to go ahead without waiting, so every recommendation **R** in §0 was taken (D1–D16). D17 (Windows default renderer) stays open until the owner's Windows check. Implemented in Phase 4; where the build differs from the first draft, §12 says how and why.
+Status: **not reviewed by the owner yet.** On 2026-12-23 the owner asked to proceed without waiting for their approval, so the recommendations **R** in §0 (D1–D16) were adopted as defaults and implemented in Phase 4. Each one can still be changed after the owner's review. D17 (Windows default renderer) stays open until the owner's Windows check. Where the build differs from the first draft, §12 says how and why.
 
 Sources: `PROJECT_BRIEF.md` §5 (features), §6 (visual and UX design), §7.6 (Lite mode), §10 (budgets); `docs/HANDOFF-phase4.md` §3 (facts learned in Phases 2 and 3); ADR 0002 (video backends A/B/C) and ADR 0004 (renderer fallback and Lite mode).
 

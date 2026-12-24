@@ -237,3 +237,23 @@ The first time this branch (Phase 2 + 3) was built on Windows and macOS. Release
 | macOS (macos-latest, arm64) | Skia + software | **25.2 MB** (25,160,768 B) | 40 MB with Skia | ✅ |
 
 fmt, clippy `-D warnings`, all tests and the release build pass on all three; the Linux job also passes both headless smoke tests (images; video with backends C and B). Windows CI used libmpv `mpv-dev-x86_64-20261210-git-afd386480c.7z` (SHA-256 `9F7CB0C5…875D3AF5`, full hash in the job log; Phase 8 must pin one). Fixes it took: two Unix-only test imports (`kinora_platform`), the Xlib parent-window arm compiled only off Windows (`c_ulong` is 32-bit there), and libheif's **libde265 HEVC decoder** missing from vcpkg's `libheif[core]` (the HEIC fixture failed; `docs/setup-windows.md` had the same gap). The app was **not run** on Windows or macOS in CI (no smoke test there): backend B's Win32 child window and the Skia path still need the owner's Windows check.
+
+## Phase 4 — UI polish (2026-12-23, Linux cloud container + GitHub runners, release builds)
+Same container as Phases 2–3 (4 vCPU, Mesa llvmpipe, Xvfb 1366×768). Lite simulated with `--lite --renderer=software` and `taskset -c 0-1`.
+
+| Metric (§10) | Budget | Measured | |
+|---|---|---|---|
+| Launch → first pixel, 12 MP JPEG (warm), Typical (FemtoVG on llvmpipe) | ≤ 250 ms | **117–146 ms** (5 runs; Phase 2: 166–237 ms) | ✅ |
+| Launch → first pixel, simulated Lite (2 cores, software renderer) | ≤ 600 ms | **45–55 ms** | ✅ |
+| Launch → first pixel, Windows runner (photo.jxl) | — | Skia **427 ms**, software **63 ms** | 🪟 |
+| Launch → first pixel, macOS runner (photo.jxl) | — | Skia **2011 ms** (runner GPU), software **191 ms** | 🍎 |
+| Idle CPU, photo + filmstrip shown | ~0 % | **0.0 %** over 8 s (software and FemtoVG) | ✅ |
+| Release binary, Linux (FemtoVG + software) | ≤ 30 MB | **31.4 MB** (31,358,304 B; Phase 3: 28.9 MB) | ❌ +1.4 MB |
+| Release binary, Windows (Skia + software) | ≤ 40 MB | **38.2 MB** (38,160,896 B; Phase 3: 34.9 MB) | ✅ |
+| Release binary, macOS (Skia + software) | ≤ 40 MB | **27.3 MB** | ✅ |
+
+**Binary size.** The new screens added ~2.5 MB of Slint-generated code. Slint inlines every component instance, so the first build was 33.2 MB; drawing toolbar/transport buttons from models (`ButtonRow`), one Settings row template filled from Rust, one tooltip and one timer per window brought it to 31.4 MB. `opt-level = "s"` for the app crate made it *bigger* with fat LTO (35.6 MB) and was reverted. **Proposed fix (owner decision):** (a) if the Mint PC shows the software renderer is good enough as the Linux default (the open question in `docs/setup-linux.md` §5), drop FemtoVG on Linux: an estimated −1 to −2 MB; or (b) raise the Linux budget to 32 MB. The UI wasn't cut to hide the number.
+
+**Backend A black picture (found, not fixed).** Under Mesa llvmpipe, backend A sometimes shows a black video: mpv itself renders black into our texture (read back with `glReadPixels`). The Phase 3 build does it too (2 of 4 runs), so it predates Phase 4; it was missed because the Phase 3 runs happened to be good. Ruled out: drop shadows, the new layout, `sub-margin-y`, window size, the texture hand-over timing, and GL state (stencil, colour mask, pixel store and unpack buffer are now saved/reset/restored anyway, `crates/kinora_video/src/gl.rs`). A is never chosen on software GL by default (Lite → B), so it needs checking on a real GPU (Mint PC).
+
+**Verified in the cloud:** every screen of `docs/design/UI_SPEC.md` §3 in the Normal and Lite looks, dark and light, at scale 1, 1.25, 1.5 and 2 (`docs/manual-tests/phase4/`); keyboard-only operation (Tab, focus ring, Enter); bundled translation with a test `.po` (German string shown for `LANG=de_DE.UTF-8`); the Phase 2/3 smoke tests (images; video with C and B). **Not verifiable here:** screen reader (AccessKit didn't register on the container's AT-SPI bus), reduce-motion and high-contrast switches, real GPUs, Wayland.
