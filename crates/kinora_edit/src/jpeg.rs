@@ -64,9 +64,10 @@ impl<'a> Jpeg<'a> {
             .filter_map(move |(_, data)| data.strip_prefix(signature))
     }
 
-    /// The EXIF block (TIFF bytes, without the `Exif\0\0` signature).
+    /// The EXIF block (TIFF bytes, without the `Exif\0\0` signature). With several EXIF
+    /// segments the last one counts, as in the decoder (zune-jpeg) that showed the picture.
     pub(crate) fn exif(&self) -> Option<&'a [u8]> {
-        self.app(APP1, EXIF_SIG).next()
+        self.app(APP1, EXIF_SIG).filter(|d| !d.is_empty()).last()
     }
 
     /// The XMP packet.
@@ -189,6 +190,24 @@ mod tests {
         // Still decodes, and the image data is untouched.
         assert!(image::load_from_memory(&twice).is_ok());
         assert!(twice.ends_with(Jpeg::parse(&src).unwrap().tail));
+    }
+
+    #[test]
+    fn the_last_exif_segment_counts_like_in_the_decoder() {
+        let src = tiny_jpeg();
+        let mut bytes = vec![0xFF, 0xD8];
+        for tiff in [&b"MM\0\x2aFIRST"[..], b"MM\0\x2aLAST", b""] {
+            write_segment(&mut bytes, APP1, &[EXIF_SIG, tiff]).unwrap();
+        }
+        bytes.extend_from_slice(&src[2..]);
+        let jpeg = Jpeg::parse(&bytes).unwrap();
+        assert_eq!(jpeg.exif(), Some(&b"MM\0\x2aLAST"[..]));
+        // A rebuild with a new block replaces all of them.
+        let one = Jpeg::parse(&jpeg.rebuild(Some(b"MM\0\x2aNEW"), None).unwrap())
+            .unwrap()
+            .app(APP1, EXIF_SIG)
+            .count();
+        assert_eq!(one, 1);
     }
 
     #[test]

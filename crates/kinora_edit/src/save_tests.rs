@@ -469,3 +469,49 @@ proptest! {
         prop_assert_eq!(decode(&out.bytes), state.orient.apply(decode(&original)));
     }
 }
+
+/// Phase 8 fuzzing finds (`test_data/corrupt/`).
+mod fuzz_regressions {
+    use super::*;
+
+    fn corrupt(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data/corrupt")
+            .join(name)
+    }
+
+    #[test]
+    fn webp_metadata_chunk_claiming_gigabytes_is_not_read() {
+        let bytes = std::fs::read(corrupt("webp-exif-claims-3gb.webp")).unwrap();
+        assert_eq!(
+            Metadata::read(&bytes, kinora_decode::Format::WebP),
+            Metadata::default()
+        );
+    }
+
+    #[test]
+    fn lossless_flip_starts_from_the_orientation_the_user_saw() {
+        // The EXIF orientation entry has count 256: the decoder shows the image unrotated
+        // (160×120), so a horizontal flip must stay 160×120, not become a transpose.
+        let path = corrupt("jpeg-orientation-count-256.jpg");
+        let source = Source::open(&path, u64::MAX).unwrap();
+        assert_eq!((source.image().width, source.image().height), (160, 120));
+        let state = EditState {
+            orient: Orient::FLIP_HORIZONTAL,
+            ..EditState::default()
+        };
+        let out = export(
+            &source,
+            &state,
+            OutputFormat::JPEG,
+            RenderOptions::default(),
+            &CancelToken::new(),
+            &|_| {},
+        )
+        .unwrap();
+        assert_eq!(out.method, SaveMethod::LosslessJpeg);
+        let again = Source::from_bytes(&path, out.bytes, u64::MAX).unwrap();
+        assert_eq!((again.image().width, again.image().height), (160, 120));
+        assert_eq!(again.metadata().orientation(), Orient::FLIP_HORIZONTAL);
+    }
+}

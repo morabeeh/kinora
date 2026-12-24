@@ -4,9 +4,7 @@ use std::io::Cursor;
 
 use kinora_core::geometry::to_px;
 
-use crate::{
-    DecodeError, Decoded, Format, Request, RgbaImage, animation, check_size, color, exif_info,
-};
+use crate::{DecodeError, Decoded, Format, Request, RgbaImage, animation, check_size, color};
 
 pub(crate) fn decode(format: Format, request: &Request<'_>) -> Result<Decoded, DecodeError> {
     match format {
@@ -66,10 +64,18 @@ fn with_image_crate(format: Format, request: &Request<'_>) -> Result<Decoded, De
     let mut decoder = reader.into_decoder()?;
     let (w, h) = image::ImageDecoder::dimensions(&decoder);
     check_size(w, h, request.max_bytes)?;
-    let orientation = image::ImageDecoder::orientation(&mut decoder)
+    // Reading a WebP metadata chunk that lies about its size would allocate the lie.
+    let metadata_ok = format != Format::WebP || crate::webp_metadata_in_bounds(request.bytes);
+    let orientation = metadata_ok
+        .then(|| image::ImageDecoder::orientation(&mut decoder).ok())
+        .flatten()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let icc = image::ImageDecoder::icc_profile(&mut decoder)
-        .ok()
+    let icc = metadata_ok
+        .then(|| {
+            image::ImageDecoder::icc_profile(&mut decoder)
+                .ok()
+                .flatten()
+        })
         .flatten();
     let mut dynamic = image::DynamicImage::from_decoder(decoder)?;
     dynamic.apply_orientation(orientation);
@@ -131,7 +137,15 @@ fn jpeg(request: &Request<'_>) -> Result<Decoded, DecodeError> {
         .info()
         .ok_or_else(|| DecodeError::corrupt("no JPEG header"))?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
-    let orientation = exif_info::orientation(request.bytes);
+    // The same EXIF reader as the full-size path (`image`, via zune-jpeg), so a file never
+    // shows a different orientation when zoomed (fuzzing found files where kamadak-exif
+    // and `image` disagree: IFD loops, repeated EXIF segments).
+    let orientation = image::codecs::jpeg::JpegDecoder::new(Cursor::new(request.bytes))
+        .ok()
+        .and_then(|mut d| image::ImageDecoder::orientation(&mut d).ok())
+        .map_or(crate::Orientation::Normal, |o| {
+            crate::Orientation::from_exif(u32::from(o.to_exif()))
+        });
     let swapped = matches!(
         orientation,
         crate::Orientation::Transpose

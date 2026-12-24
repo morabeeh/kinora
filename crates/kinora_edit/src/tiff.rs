@@ -124,12 +124,17 @@ impl Tiff {
     }
 
     /// The orientation value (1–8), if the tag is present and readable.
+    ///
+    /// Only a single SHORT counts, exactly as in the decoders that showed the picture (the
+    /// `image` crate, and kamadak-exif in `kinora_decode`): a lossless rotation must start
+    /// from the orientation the user saw (found by fuzzing, `test_data/corrupt/`).
     pub(crate) fn orientation(&self) -> Option<u16> {
         let entry = self.find(self.ifd0()?, ORIENTATION)?;
-        match self.u16_at(entry + 2)? {
-            TYPE_SHORT => self.u16_at(entry + 8),
-            TYPE_LONG => u16::try_from(self.u32_at(entry + 8)?).ok(),
-            _ => None,
+        let single_short = self.u16_at(entry + 2)? == TYPE_SHORT && self.u32_at(entry + 4)? == 1;
+        if single_short {
+            self.u16_at(entry + 8)
+        } else {
+            None
         }
     }
 
@@ -375,6 +380,37 @@ pub(crate) mod tests {
         let mut short = Tiff::parse(b"II\x2a\0\x08\0\0\0\xff\xff").unwrap();
         assert!(short.orientation().is_none());
         assert!(short.set_orientation(1).is_none());
+    }
+
+    #[test]
+    fn orientation_must_be_one_short_like_the_decoders_read_it() {
+        // Fuzzing found an orientation entry with count 256 (value at an offset past the
+        // end): the decoders ignore it, so we must too, or a flip is saved as a transpose.
+        let block = |ty: u16, count: u32| {
+            let mut d = b"II\x2a\0\x08\0\0\0\x01\0".to_vec();
+            d.extend_from_slice(&ORIENTATION.to_le_bytes());
+            d.extend_from_slice(&ty.to_le_bytes());
+            d.extend_from_slice(&count.to_le_bytes());
+            d.extend_from_slice(&5u32.to_le_bytes());
+            d.extend_from_slice(&0u32.to_le_bytes());
+            d
+        };
+        let mut t = Tiff::parse(&block(TYPE_SHORT, 256)).unwrap();
+        assert_eq!(t.orientation(), None);
+        t.set_orientation(2).unwrap();
+        assert_eq!(t.orientation(), Some(2));
+        assert_eq!(
+            field(&read(&t.into_bytes()), exif::Tag::Orientation),
+            Some(2)
+        );
+        assert_eq!(
+            Tiff::parse(&block(TYPE_LONG, 1)).unwrap().orientation(),
+            None
+        );
+        assert_eq!(
+            Tiff::parse(&block(TYPE_SHORT, 1)).unwrap().orientation(),
+            Some(5)
+        );
     }
 
     #[test]

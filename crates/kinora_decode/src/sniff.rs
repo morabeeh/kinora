@@ -142,6 +142,31 @@ fn by_extension(bytes: &[u8], extension: &str) -> Option<Format> {
     }
 }
 
+/// `false` when a WebP file's ICC, EXIF or XMP chunk claims more bytes than the file has.
+///
+/// `image-webp` allocates a metadata chunk's *claimed* size before reading it (up to 4 GB
+/// for a 300-byte file; found by fuzzing): on Windows that commit can fail and abort the
+/// process. Callers skip the metadata of such a file (the pixels may still decode).
+#[must_use]
+pub fn webp_metadata_in_bounds(bytes: &[u8]) -> bool {
+    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    // Chunk headers start after `RIFF`, the size and `WEBP`; sizes are padded to even.
+    let mut position: u64 = 12;
+    while let Some(header) = usize::try_from(position)
+        .ok()
+        .and_then(|p| bytes.get(p..)?.first_chunk::<8>())
+    {
+        let [k0, k1, k2, k3, s0, s1, s2, s3] = *header;
+        let size = u64::from(u32::from_le_bytes([s0, s1, s2, s3]));
+        let end = position.saturating_add(8).saturating_add(size);
+        if end > len && matches!(&[k0, k1, k2, k3], b"ICCP" | b"EXIF" | b"XMP ") {
+            return false;
+        }
+        position = end.saturating_add(size & 1);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +195,27 @@ mod tests {
             sniff(b"<?xml version=\"1.0\"?>\n<svg xmlns=", Some("txt")),
             Some(Format::Svg)
         );
+    }
+
+    #[test]
+    fn webp_metadata_bounds() {
+        let webp = |chunk: &[u8], size: u32| {
+            let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+            b.extend_from_slice(&[0; 10]);
+            b.extend_from_slice(b"VP8 \x03\0\0\0abc\0");
+            b.extend_from_slice(chunk);
+            b.extend_from_slice(&size.to_le_bytes());
+            b.extend_from_slice(b"MM\0\x2a");
+            b
+        };
+        assert!(webp_metadata_in_bounds(&webp(b"EXIF", 4)));
+        // The fuzzer's find: an EXIF chunk claiming 3.2 GB in a tiny file.
+        assert!(!webp_metadata_in_bounds(&webp(b"EXIF", 3_203_137_876)));
+        assert!(!webp_metadata_in_bounds(&webp(b"ICCP", 5)));
+        assert!(!webp_metadata_in_bounds(&webp(b"XMP ", u32::MAX)));
+        // A truncated image chunk alone is fine (the decoder reports that itself).
+        assert!(webp_metadata_in_bounds(&webp(b"VP8L", u32::MAX)));
+        assert!(webp_metadata_in_bounds(b"RIFF"));
     }
 
     #[test]

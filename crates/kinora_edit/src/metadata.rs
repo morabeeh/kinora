@@ -38,6 +38,8 @@ impl Metadata {
             }),
             Format::Png => image::codecs::png::PngDecoder::new(Cursor::new(bytes))
                 .map_or_else(|_| Self::default(), from_decoder),
+            // A chunk that lies about its size would be allocated at that size.
+            Format::WebP if !kinora_decode::webp_metadata_in_bounds(bytes) => Self::default(),
             Format::WebP => image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
                 .map_or_else(|_| Self::default(), from_decoder),
             Format::Tiff => image::codecs::tiff::TiffDecoder::new(Cursor::new(bytes)).map_or_else(

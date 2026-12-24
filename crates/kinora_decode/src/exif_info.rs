@@ -193,15 +193,16 @@ pub fn read_exif_summary(bytes: &[u8]) -> ExifSummary {
     }
 }
 
+/// Only a single SHORT counts, as in the `image` crate's reader that the decoders use.
 fn orientation_of(exif: &exif::Exif) -> Orientation {
     exif.get_field(Tag::Orientation, In::PRIMARY)
-        .and_then(|f| f.value.get_uint(0))
-        .map_or(Orientation::Normal, Orientation::from_exif)
-}
-
-/// Orientation from EXIF only (used for the scaled-JPEG path).
-pub(crate) fn orientation(bytes: &[u8]) -> Orientation {
-    read(bytes).map_or(Orientation::Normal, |exif| orientation_of(&exif))
+        .and_then(|f| match &f.value {
+            Value::Short(v) if v.len() == 1 => v.first().copied(),
+            _ => None,
+        })
+        .map_or(Orientation::Normal, |v| {
+            Orientation::from_exif(u32::from(v))
+        })
 }
 
 /// The JPEG thumbnail in IFD1, decoded and oriented like the main image.

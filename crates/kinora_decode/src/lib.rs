@@ -27,7 +27,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub use error::DecodeError;
 pub use exif_info::{ExifDetails, ExifSummary, format_gps, read_exif_details, read_exif_summary};
 pub use pixels::{Orientation, RgbaImage};
-pub use sniff::{Format, sniff};
+pub use sniff::{Format, sniff, webp_metadata_in_bounds};
 
 /// Default limit for one decoded RGBA buffer (brief §11: about 1.5 GB).
 pub const DEFAULT_MAX_BYTES: u64 = 1_500_000_000;
