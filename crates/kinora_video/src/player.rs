@@ -496,6 +496,11 @@ fn startup_options(options: &PlayerOptions) -> Vec<(&'static str, String)> {
         ("terminal", "no"),
         ("osd-level", "0"),
         ("load-unsafe-playlists", "no"),
+        // Never follow references inside a file: a local file that is really a playlist,
+        // an EDL, an HLS/DASH manifest or an ffconcat list (whatever its extension) made
+        // mpv fetch the URLs in it, a network call from opening a "video" (brief §3; QA
+        // VID-NET). Kinora only plays the file it was given.
+        ("access-references", "no"),
         // Behaviour: stay alive between files, keep the last frame at the end.
         ("idle", "yes"),
         ("keep-open", "yes"),

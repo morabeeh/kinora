@@ -157,6 +157,7 @@ fn hardening_options_are_in_effect() {
         ("osc", "no"),
         ("input-default-bindings", "no"),
         ("keep-open", "yes"),
+        ("access-references", "no"),
     ] {
         assert_eq!(
             player.get_string(&format!("options/{name}")).as_deref(),
@@ -174,4 +175,54 @@ fn dropping_while_playing_returns_promptly() {
     let started = Instant::now();
     drop(player);
     assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+/// QA VID-NET: a local file that is really a playlist, EDL, HLS/DASH manifest or ffconcat
+/// list must not make libmpv connect anywhere (brief §3: no network calls).
+#[test]
+fn files_that_point_at_the_network_are_not_followed() {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let url = format!("http://127.0.0.1:{port}");
+    let dir = std::env::temp_dir().join(format!("kinora-video-net-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = [
+        (
+            "hls.mp4",
+            format!(
+                "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-VERSION:3\n#EXTINF:2.0,\n{url}/seg.ts\n#EXT-X-ENDLIST\n"
+            ),
+        ),
+        ("m3u.mkv", format!("#EXTM3U\n#EXTINF:1,x\n{url}/entry.mp4\n")),
+        ("edl.mkv", format!("# mpv EDL v0\n{url}/edl.mp4,0,1\n")),
+        (
+            "concat.mp4",
+            format!("ffconcat version 1.0\nfile '{url}/concat.mp4'\n"),
+        ),
+        (
+            "dash.mp4",
+            format!(
+                "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" \
+                 mediaPresentationDuration=\"PT2S\" minBufferTime=\"PT1S\" \
+                 profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\"><Period><AdaptationSet \
+                 mimeType=\"video/mp4\"><Representation id=\"1\" bandwidth=\"1000\" \
+                 codecs=\"avc1.4d401e\" width=\"640\" height=\"360\"><BaseURL>{url}/dash.mp4\
+                 </BaseURL></Representation></AdaptationSet></Period></MPD>\n"
+            ),
+        ),
+    ];
+    let (player, rx) = player();
+    for (name, body) in &files {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        player.load(&path).unwrap();
+        wait(&rx, |e| matches!(e, Event::EndFile(_)).then_some(()));
+    }
+    // Give a late fetch a moment, then check that nobody knocked.
+    std::thread::sleep(Duration::from_millis(500));
+    let knocked = listener.accept().is_ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!knocked, "libmpv connected to {url}");
 }
