@@ -1547,14 +1547,11 @@ impl Viewer {
 
     // ----------------------------------------------------------------- Esc
 
-    /// Esc closes the innermost thing (`UI_SPEC.md` §4): menu → overlay → settings → panel →
-    /// slideshow → full screen. Returns `true` when something was closed.
+    /// Esc closes the innermost thing (`UI_SPEC.md` §4): dialog / Open with / rename → menu →
+    /// overlay → settings → edit mode (asks if unsaved) → slideshow → info panel → full
+    /// screen. Returns `true` when something was closed.
     pub fn escape(&mut self) -> bool {
         if self.escape_actions() {
-            return true;
-        }
-        if self.edit.is_some() {
-            let _ = self.request_leave_edit(false);
             return true;
         }
         let Some(ui) = self.ui() else { return false };
@@ -1566,6 +1563,10 @@ impl Viewer {
             ui.set_shortcuts_open(false);
         } else if ui.get_settings_open() {
             self.set_settings_open(false);
+        } else if self.edit.is_some() {
+            // After the overlays: ? and Ctrl+, also open over the edit view, and Esc used to
+            // ask "Save your changes?" behind them (QA UX-03).
+            let _ = self.request_leave_edit(false);
         } else if self.slideshow.is_some() {
             self.stop_slideshow();
             return false; // also leave full screen
