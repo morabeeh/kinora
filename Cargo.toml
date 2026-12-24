@@ -46,6 +46,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Wi
 # Image decoding (ADR 0005)
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "dds", "hdr", "exr", "rayon"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
+# WebP encoding with XMP (the `image` wrapper can't set XMP); already in the tree via `image`.
+image-webp = "0.2.4"
 avif-decode = { version = "3.0.0", default-features = false }
 jxl-oxide = "0.12.6"
 libheif-rs = { version = "3.1.0", default-features = false, features = ["v1_17"] }

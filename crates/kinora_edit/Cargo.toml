@@ -8,6 +8,17 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+image = { workspace = true }
+image-webp = { workspace = true }
+kamadak-exif = { workspace = true }
+kinora_core = { workspace = true }
+kinora_decode = { workspace = true }
+moxcms = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true
