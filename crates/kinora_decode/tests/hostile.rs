@@ -313,3 +313,48 @@ fn animation_frames_get_the_same_colour_conversion() {
         assert!(close, "{centre:?}");
     }
 }
+
+/// A JPEG carrying `thumb` as its EXIF (IFD1) thumbnail.
+fn with_exif_thumbnail(main: &[u8], thumb: &[u8]) -> Vec<u8> {
+    // TIFF, little endian: IFD0 (1 entry: Orientation = 1) → IFD1 (offset + length).
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.extend_from_slice(&[1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+    tiff.extend_from_slice(&26u32.to_le_bytes()); // next IFD
+    tiff.extend_from_slice(&[2, 0]);
+    tiff.extend_from_slice(&[0x01, 0x02, 4, 0, 1, 0, 0, 0]);
+    tiff.extend_from_slice(&56u32.to_le_bytes()); // thumbnail offset
+    tiff.extend_from_slice(&[0x02, 0x02, 4, 0, 1, 0, 0, 0]);
+    tiff.extend_from_slice(&u32::try_from(thumb.len()).unwrap().to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(tiff.len(), 56);
+    tiff.extend_from_slice(thumb);
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend_from_slice(&tiff);
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&u16::try_from(app1.len() + 2).unwrap().to_be_bytes());
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&main[2..]);
+    out
+}
+
+/// DEC-25: the EXIF thumbnail was fully decoded before its "≤ 1024 px" check.
+#[test]
+fn huge_exif_thumbnail_is_not_decoded() {
+    let main = flat_jpeg(64, 48);
+    let small = flat_jpeg(160, 120);
+    let ok = with_exif_thumbnail(&main, &small);
+    let thumb = kinora_decode::embedded_thumbnail(&ok).expect("a 160×120 thumbnail");
+    assert_eq!((thumb.width, thumb.height), (160, 120));
+    // Same thumbnail, SOF patched to claim 11000 × 11000 (363 MB of RGB, under the 512 MB default limit of `image`).
+    let mut huge = small.clone();
+    let sof = huge.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    huge[sof + 5..sof + 7].copy_from_slice(&11_000u16.to_be_bytes());
+    huge[sof + 7..sof + 9].copy_from_slice(&11_000u16.to_be_bytes());
+    let started = std::time::Instant::now();
+    assert!(kinora_decode::embedded_thumbnail(&with_exif_thumbnail(&main, &huge)).is_none());
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+}

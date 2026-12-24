@@ -218,6 +218,14 @@ pub(crate) fn embedded_thumbnail(bytes: &[u8]) -> Option<RgbaImage> {
     let start = usize::try_from(offset).ok()?;
     let end = start.checked_add(usize::try_from(length).ok()?)?;
     let jpeg = exif.buf().get(start..end)?;
+    // Check the size in the header first: the thumbnail is attacker-controlled and the
+    // full decoder would happily allocate and decode a "thumbnail" of 65535² (DEC-25).
+    let mut header = jpeg_decoder::Decoder::new(std::io::Cursor::new(jpeg));
+    header.read_info().ok()?;
+    let info = header.info()?;
+    if info.width == 0 || info.height == 0 || info.width > 1024 || info.height > 1024 {
+        return None;
+    }
     let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?;
     let rgba = image.into_rgba8();
     let (w, h) = rgba.dimensions();
