@@ -23,4 +23,11 @@ fn main() {
         }
     }
     println!("cargo:rustc-link-lib=dylib=mpv");
+    // Windows (MSVC): delay-load libmpv in this crate's own tests and examples, as
+    // kinora_app/build.rs does for kinora.exe, so a PC where libmpv can't load reports
+    // `VideoError::LibraryMissing` (player.rs `ensure_library`) instead of not starting.
+    if target_os == "windows" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:libmpv-2.dll");
+        println!("cargo:rustc-link-arg=delayimp.lib");
+    }
 }
