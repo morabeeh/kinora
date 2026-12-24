@@ -10,5 +10,6 @@ pub mod folder;
 pub mod fs;
 pub mod gl;
 pub mod hardware;
+pub mod open_with;
 pub mod paths;
 pub mod single_instance;

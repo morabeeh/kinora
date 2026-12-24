@@ -59,6 +59,10 @@ thiserror = "2.0.21"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 interprocess = "2.4.11"
 directories = "6.0.0"
+# Phase 5 file actions. `windows` (COM: Shell "Open with", Recycle Bin) and `zbus` (D-Bus:
+# file manager, desktop portal) are the versions Slint/AccessKit already bring in.
+windows = { version = "0.62.2", features = ["Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com"] }
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Data & config
 serde = { version = "1.0.230", features = ["derive"] }

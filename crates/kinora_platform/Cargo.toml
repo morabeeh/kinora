@@ -15,9 +15,13 @@ sysinfo = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
-# Only for desktop.rs (reduce motion, high contrast).
-windows-sys = { workspace = true, features = ["Win32_UI_Accessibility"] }
+# desktop.rs (reduce motion, high contrast), wallpaper, registry.
+windows-sys = { workspace = true, features = ["Win32_UI_Accessibility", "Win32_System_Registry"] }
+windows = { workspace = true }
 
 [lints]
 workspace = true

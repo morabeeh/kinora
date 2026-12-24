@@ -5,6 +5,7 @@
 //!
 //! Dependency rule: this crate depends on **no other Kinora crate**.
 
+pub mod file_actions;
 pub mod folder;
 pub mod geometry;
 pub mod hardware;

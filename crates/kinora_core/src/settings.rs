@@ -186,6 +186,8 @@ pub struct Settings {
     pub window: Option<WindowPlacement>,
     /// Recently opened files (newest first).
     pub recent: Vec<String>,
+    /// The last "Open with" choices per MIME type (brief §5.6).
+    pub open_with: crate::file_actions::OpenWithHistory,
     /// GPU probe result from the last run (so the next start can pick the renderer).
     pub last_gpu: GpuStatus,
     /// Version stamp of `last_gpu`; re-probe when the app version changes.
@@ -217,6 +219,7 @@ impl Default for Settings {
             confirm_delete: true,
             window: None,
             recent: Vec::new(),
+            open_with: crate::file_actions::OpenWithHistory::default(),
             last_gpu: GpuStatus::Unknown,
             last_gpu_version: String::new(),
             video: VideoSettings::default(),
