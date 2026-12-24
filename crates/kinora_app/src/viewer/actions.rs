@@ -534,6 +534,8 @@ impl Viewer {
         if let Some(error) = self.errors.remove(from) {
             self.errors.insert(to.to_path_buf(), error);
         }
+        // A decode of the old name would land under the old name: ask again for the new one.
+        self.pending.forget_where(|key| key.path == from);
         match &mut self.shown {
             Shown::Loading { path, .. }
             | Shown::Image { path, .. }
@@ -554,6 +556,9 @@ impl Viewer {
         }
         self.sync_film();
         self.push_state();
+        if matches!(self.shown, Shown::Loading { .. }) {
+            self.preload();
+        }
         self.refresh_info();
     }
 
@@ -754,10 +759,13 @@ impl Viewer {
         true
     }
 
-    /// Drops cached pixels and errors for `path` (it changed or went away).
-    fn forget(&mut self, path: &Path) {
+    /// Drops cached pixels, errors, decodes on their way and the filmstrip thumbnail for
+    /// `path` (it changed or went away).
+    pub(super) fn forget(&mut self, path: &Path) {
         let _ = self.cache.remove(&path.to_path_buf());
         self.errors.remove(path);
+        self.pending.forget_where(|key| key.path == path);
+        self.film.forget(path);
         if self.rotated.as_ref().is_some_and(|(p, ..)| p == path) {
             self.rotated = None;
         }
