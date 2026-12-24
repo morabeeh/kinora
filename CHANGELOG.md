@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Docs: Phase 4 numbers in `docs/perf.md`, `docs/manual-tests/phase4.md` with screenshots, learning notes 19–21.
 
 #### Known issues
-- Linux release binary 31.4 MB, over the 30 MB budget (owner decision, see `docs/perf.md`).
+- Linux release binary 31.4 MB: over the old 30 MB budget; the owner raised the Linux budget to 32 MB (2026-12-24).
 - Backend A sometimes shows a black picture under Mesa llvmpipe (pre-existing; not the default there; check on a real GPU).
 - Not verified in the cloud: screen reader, reduce motion / high contrast switches, real GPUs, Wayland.
 

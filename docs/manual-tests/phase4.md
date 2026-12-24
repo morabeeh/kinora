@@ -42,6 +42,6 @@ Screenshots from the cloud runs: `phase4/normal-dark.jpg` (GPU look), `phase4/li
 
 ## Known limits (Phase 4)
 - Backend A (video as GL texture) **sometimes shows black under Mesa llvmpipe** — the Phase 3 build does the same (2 of 4 runs), so it predates Phase 4. A is not used on software GL by default. **Check A on the Mint PC's Intel GPU** with `KINORA_VIDEO_BACKEND=texture` (5 starts, 5 pictures?).
-- The Linux release binary is **31.4 MB, over the 30 MB budget** (Windows 38.2 MB / 40, macOS 27.3 MB): see `docs/perf.md` Phase 4 for the options.
+- The Linux release binary is **31.4 MB**, inside the **32 MB** budget the owner set on 2026-12-24 (was 30 MB); Windows 38.2 MB / 40, macOS 27.3 MB.
 - "Modified" in the info panel is UTC (local time needs time-zone data); the colour-profile name isn't shown yet.
 - Filmstrip video cells have no poster frame (v1.x).

@@ -24,7 +24,7 @@ Read this first, then `CLAUDE.md` (standing rules, binding) and `PROJECT_BRIEF.m
 | 7 packaging | after 6 |
 | 8 hardening & 1.0 | last |
 
-Open owner decisions (ask in the end-of-phase summary, don't block on them): **Linux binary 31.4 MB vs 30 MB budget** (`docs/perf.md` Phase 4: drop FemtoVG on Linux if the Mint test favours software, or raise to 32 MB); **Windows default renderer** (UI_SPEC D17); the Linux renderer and video backend defaults (`docs/setup-linux.md` §5–7).
+Decided 2026-12-24: **Linux binary budget is 32 MB** (31.4 MB at the end of Phase 4, so only 0.6 MB left: report the size every phase). Open owner decisions (ask in the end-of-phase summary, don't block on them): **Windows default renderer** (UI_SPEC D17); the Linux renderer and video backend defaults (`docs/setup-linux.md` §5–7).
 
 Known open bug: **backend A sometimes renders black under Mesa llvmpipe** (pre-existing, `docs/perf.md` Phase 4). Not the default on software GL. Leave it unless you find the cause; it needs a real GPU to judge.
 
