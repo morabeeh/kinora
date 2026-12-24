@@ -126,6 +126,8 @@ pub struct Viewer {
     toast_timer: slint::Timer,
     loading_timer: slint::Timer,
     reduced_note_shown: bool,
+    /// The window size the latest screen-sized decodes were requested for.
+    screen_window: Size,
     scan_generation: u64,
     bench: Option<Instant>,
     /// When the last navigation started (for the `kinora_bench` timing log).
@@ -268,6 +270,7 @@ pub fn install(
         toast_timer: slint::Timer::default(),
         loading_timer: slint::Timer::default(),
         reduced_note_shown: false,
+        screen_window: Size::new(0, 0),
         scan_generation: 0,
         bench: options.bench_startup,
         nav_started: None,
@@ -620,6 +623,9 @@ impl Viewer {
             return;
         }
         let window = self.full_window_size();
+        if kind == JobKind::Screen {
+            self.screen_window = window;
+        }
         let max_bytes = self.budgets.max_full_decode_bytes;
         self.pool.submit(key, priority, move || {
             run_job(&path, kind, window, max_bytes)
@@ -656,8 +662,13 @@ impl Viewer {
                     self.cache
                         .insert(path.clone(), Arc::clone(&decoded), bytes, &self.protected());
                 }
+                // A screen decode for a grown window replaces the smaller one on screen.
+                let larger = matches!(&self.shown, Shown::Image { decoded: old, .. }
+                    if old.is_reduced() && decoded.image.width > old.image.width);
                 if is_current
-                    && (kind == JobKind::Full || !matches!(self.shown, Shown::Image { .. }))
+                    && (kind == JobKind::Full
+                        || larger
+                        || !matches!(self.shown, Shown::Image { .. }))
                 {
                     let first = !matches!(self.shown, Shown::Image { .. });
                     self.shown = Shown::Image { path, decoded };
@@ -1078,7 +1089,11 @@ impl Viewer {
 
     fn render_image(&mut self, ui: &AppWindow, path: &Path, decoded: &Arc<Decoded>) {
         let frame_index = self.animation.as_ref().map_or(0, |a| a.index);
-        let source = self.display_source(path, decoded, frame_index);
+        // Borrow the decoded frame; only a rotated view needs its own (cached) copy.
+        let rotated = self.rotated_source(path, decoded, frame_index);
+        let source: &RgbaImage = rotated
+            .as_deref()
+            .unwrap_or_else(|| frame_image(decoded, frame_index));
         let (window, _) = self.window_size();
         let full = self
             .turns
@@ -1096,9 +1111,20 @@ impl Viewer {
         );
         scaled.zoom = plan.zoom / scale.max(1e-9);
         if decoded.is_reduced() && scaled.zoom > 1.01 {
-            self.request_full(path, decoded);
+            if self.view == View::Fit && self.full_window_size() != self.screen_window {
+                // The window grew since this was decoded (right after `show()` Slint
+                // reports half the size, or the user maximised it): a screen-sized decode
+                // for the new size is enough to fit it (Phase 8: was a full decode).
+                self.redecode_for_window();
+            } else if !self.pending.contains(&JobKey {
+                path: path.to_path_buf(),
+                kind: JobKind::Screen,
+            }) {
+                // (A screen decode for the new window size is still on its way.)
+                self.request_full(path, decoded);
+            }
         }
-        self.present(ui, &source, &scaled, decoded.has_alpha);
+        self.present(ui, source, &scaled, decoded.has_alpha);
         ui.set_zoom_label(format!("{} %", geometry::to_px(plan.zoom * 100.0)).into());
         // f64 → f32 for the UI: a 0..=1 slider position.
         ui.set_zoom_fraction(kinora_core::video::fraction(
@@ -1112,6 +1138,34 @@ impl Viewer {
             tracing::info!(ms = started.elapsed().as_millis(), "BENCH first pixel");
             let _ = slint::quit_event_loop();
         }
+    }
+
+    /// The window grew since the cached screen-sized decodes were made: decode the current
+    /// item and its preload neighbours again for the new size. The old pixels stay on
+    /// screen until the new ones arrive.
+    fn redecode_for_window(&mut self) {
+        let Some(current) = self.folder.current_index() else {
+            return;
+        };
+        let plan = preload::plan(
+            current,
+            self.folder.len(),
+            self.folder.direction(),
+            self.budgets.preload_ahead,
+            self.budgets.preload_behind,
+            self.settings.wrap_around,
+        );
+        for (index, _) in plan {
+            let Some(path) = self.folder.items().get(index).map(|i| i.path.clone()) else {
+                continue;
+            };
+            if self.cache.get(&path).is_some_and(|d| d.is_reduced()) {
+                let _ = self.cache.remove(&path);
+            }
+        }
+        // Even if nothing is submitted, don't come back here for this window size.
+        self.screen_window = self.full_window_size();
+        self.preload();
     }
 
     fn request_full(&mut self, path: &Path, decoded: &Decoded) {
@@ -1128,27 +1182,25 @@ impl Viewer {
         self.submit(path.to_path_buf(), JobKind::Full, 0);
     }
 
-    /// The decoded frame, rotated by the view rotation (cached for the current image).
-    fn display_source(
+    /// The decoded frame, rotated by the view rotation (cached for the current image);
+    /// `None` without a view rotation (then the decoded frame is shown as it is, without
+    /// copying it: Phase 8 found a full copy per rendered frame here).
+    fn rotated_source(
         &mut self,
         path: &Path,
         decoded: &Decoded,
         frame_index: usize,
-    ) -> Arc<RgbaImage> {
-        let image = decoded
-            .frames
-            .as_ref()
-            .and_then(|f| f.get(frame_index))
-            .map_or(&decoded.image, |f| &f.image);
+    ) -> Option<Arc<RgbaImage>> {
         if self.turns == QuarterTurns::None {
-            return Arc::new(image.clone());
+            return None;
         }
+        let image = frame_image(decoded, frame_index);
         if let Some((p, t, i, img)) = &self.rotated
             && p == path
             && *t == self.turns
             && *i == frame_index
         {
-            return Arc::clone(img);
+            return Some(Arc::clone(img));
         }
         let quarters = match self.turns {
             QuarterTurns::None => 0,
@@ -1163,7 +1215,7 @@ impl Viewer {
             frame_index,
             Arc::clone(&rotated),
         ));
-        rotated
+        Some(rotated)
     }
 
     fn present(&mut self, ui: &AppWindow, source: &RgbaImage, plan: &Plan, alpha: bool) {
@@ -1577,6 +1629,15 @@ fn wants_thumbnail(path: &Path) -> bool {
 }
 
 /// Runs on a worker thread.
+/// Frame `index` of an animation, or the still image.
+fn frame_image(decoded: &Decoded, index: usize) -> &RgbaImage {
+    decoded
+        .frames
+        .as_ref()
+        .and_then(|f| f.get(index))
+        .map_or(&decoded.image, |f| &f.image)
+}
+
 fn run_job(path: &Path, kind: JobKind, window: Size, max_bytes: u64) -> JobOutput {
     let started = Instant::now();
     if kind == JobKind::Thumbnail {
@@ -1606,6 +1667,7 @@ fn run_job(path: &Path, kind: JobKind, window: Size, max_bytes: u64) -> JobOutpu
         tracing::debug!(
             path = %path.display(),
             ?kind,
+            target = ?target,
             w = decoded.image.width,
             h = decoded.image.height,
             ms = started.elapsed().as_millis(),
