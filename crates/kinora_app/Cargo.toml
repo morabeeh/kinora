@@ -23,6 +23,7 @@ image = { workspace = true }
 kinora_cache = { workspace = true }
 kinora_core = { workspace = true }
 kinora_decode = { workspace = true, default-features = false }
+kinora_edit = { workspace = true }
 kinora_platform = { workspace = true }
 kinora_video = { workspace = true }
 rfd = { workspace = true }

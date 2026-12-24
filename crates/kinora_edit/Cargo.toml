@@ -12,7 +12,8 @@ image = { workspace = true }
 image-webp = { workspace = true }
 kamadak-exif = { workspace = true }
 kinora_core = { workspace = true }
-kinora_decode = { workspace = true }
+# HEIC support follows the app's `heif` feature (Cargo unifies features).
+kinora_decode = { workspace = true, default-features = false }
 moxcms = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

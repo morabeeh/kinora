@@ -30,6 +30,7 @@ use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
 
 mod actions;
+mod save_as;
 
 /// What a background job produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

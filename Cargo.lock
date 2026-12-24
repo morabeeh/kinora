@@ -3100,6 +3100,7 @@ dependencies = [
  "kinora_cache",
  "kinora_core",
  "kinora_decode",
+ "kinora_edit",
  "kinora_platform",
  "kinora_video",
  "rfd",

@@ -329,6 +329,7 @@ fn handle_key(
         }),
         "c" | "C" if ctrl && shift => with_viewer(viewer::Viewer::copy_path),
         "c" | "C" if ctrl => with_viewer(viewer::Viewer::copy_image),
+        "s" | "S" if ctrl => with_viewer(viewer::Viewer::save_as),
         _ if is_key(text, Key::F5) => toggle_slideshow(window),
         _ if is_key(text, Key::Return) && alt => with_viewer(viewer::Viewer::toggle_info),
         // Enter on the error card = its first button, "Open with…" (UI_SPEC §3.6).
@@ -552,6 +553,7 @@ fn file_command(command: &str) {
         "rename" => with_viewer(viewer::Viewer::start_rename),
         "show-in-folder" => with_viewer(viewer::Viewer::show_in_folder),
         "wallpaper" => with_viewer(viewer::Viewer::set_wallpaper),
+        "save-as" => with_viewer(viewer::Viewer::save_as),
         "" => {}
         other => {
             if let Some(Ok(index)) = other.strip_prefix("app:").map(str::parse::<usize>) {

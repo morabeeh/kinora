@@ -55,6 +55,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("F2", "Rename"),
             ("Ctrl+C", "Copy the image"),
             ("Ctrl+Shift+C", "Copy the file path"),
+            ("Ctrl+S", "Save as / Convert (JPEG, PNG, WebP)"),
         ],
     ),
     (
@@ -214,6 +215,13 @@ const SETTING_ROWS: &[(i32, &str, &str, &str, Kind)] = &[
         "Slideshow: play videos to the end",
         "",
         Kind::Toggle,
+    ),
+    (
+        1,
+        "jpeg-quality",
+        "JPEG quality when saving",
+        "Save as and edited copies. WebP is always saved without loss.",
+        Kind::Choice(&[("75", "75"), ("85", "85"), ("92", "92"), ("100", "100")]),
     ),
     (
         2,

@@ -202,6 +202,8 @@ pub struct Settings {
     pub filmstrip: bool,
     /// Slideshow.
     pub slideshow: SlideshowSettings,
+    /// JPEG quality for Save as / Convert and edited copies (50–100).
+    pub jpeg_quality: u32,
 }
 
 impl Default for Settings {
@@ -227,6 +229,7 @@ impl Default for Settings {
             animations: AnimationChoice::System,
             filmstrip: false,
             slideshow: SlideshowSettings::default(),
+            jpeg_quality: 92,
         }
     }
 }

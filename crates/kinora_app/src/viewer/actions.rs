@@ -168,6 +168,7 @@ impl Viewer {
             push(&mut entries, tr("Rename"), "rename", "F2");
             push(&mut entries, tr("Show in folder"), "show-in-folder", "");
             if image {
+                push(&mut entries, tr("Save as / Convert…"), "save-as", "Ctrl+S");
                 push(&mut entries, tr("Set as wallpaper"), "wallpaper", "");
             }
         }
