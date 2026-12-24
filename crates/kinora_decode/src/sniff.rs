@@ -172,17 +172,21 @@ pub fn webp_metadata_in_bounds(bytes: &[u8]) -> bool {
         }
         if &kind == b"ANMF" && first_frame {
             first_frame = false;
-            let mut sub = position.saturating_add(8 + 16);
-            for _ in 0..2 {
-                let Some((sub_kind, sub_size, sub_end)) = header(sub) else {
-                    break;
-                };
-                if lies(sub_kind, sub_end) {
+            // image-webp reads the second sub-chunk header from wherever its reader is (right
+            // after the first header) rather than after the first sub-chunk's data, so
+            // both places are checked.
+            let first = position.saturating_add(8 + 16);
+            if let Some((sub_kind, sub_size, sub_end)) = header(first) {
+                let second = [
+                    first.saturating_add(8),
+                    sub_end.saturating_add(sub_size & 1),
+                ];
+                let seconds = second
+                    .into_iter()
+                    .filter_map(header)
+                    .any(|(k, _, e)| lies(k, e));
+                if lies(sub_kind, sub_end) || seconds {
                     return false;
-                }
-                sub = sub_end.saturating_add(sub_size & 1);
-                if sub.saturating_add(8) > end {
-                    break;
                 }
             }
         }
@@ -250,6 +254,13 @@ mod tests {
         let at = anim.len() - 12;
         anim[at..at + 4].copy_from_slice(b"VP8L");
         assert!(webp_metadata_in_bounds(&anim));
+        // Third find: the lie sits right after the first sub-chunk *header*.
+        let mut seq = b"RIFF\x20\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+        seq.extend_from_slice(&[0; 10]);
+        seq.extend_from_slice(b"ANMF\xb8\x89\x47\x4e");
+        seq.extend_from_slice(&[0; 16]);
+        seq.extend_from_slice(b"\x04\x02\0\0\0\0\x17\0XMP 3y\x8e\xfe<x/>");
+        assert!(!webp_metadata_in_bounds(&seq));
     }
 
     #[test]
