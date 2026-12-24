@@ -83,7 +83,7 @@ wait_for() { # wait_for <seconds> <command…>: retry until the command succeeds
 title_is() { [ "$(title)" = "$1 – Kinora" ]; }
 click() { xdotool mousemove "$1" "$2" click 1; }
 
-"$BIN" --new-window --renderer=hardware "$PHOTOS/a-beach.png" > "$OUT/kinora.log" 2>&1 &
+"$BIN" --new-window ${KINORA_TEST_ARGS:---renderer=hardware} "$PHOTOS/a-beach.png" > "$OUT/kinora.log" 2>&1 &
 APP=$!
 sleep 4
 WIN=$(xdotool search --sync --name Kinora | head -1)
@@ -187,7 +187,7 @@ fi
 # --- Show in folder (no D-Bus here → xdg-open on the folder) and wallpaper (gsettings).
 xdotool key ctrl+q; sleep 1; APP=
 # The ⋯ menu entries are tested through their commands; reopen and use the menu.
-"$BIN" --new-window --renderer=hardware "$PHOTOS/c-city.png" > "$OUT/kinora-2.log" 2>&1 &
+"$BIN" --new-window ${KINORA_TEST_ARGS:---renderer=hardware} "$PHOTOS/c-city.png" > "$OUT/kinora-2.log" 2>&1 &
 APP=$!
 sleep 4
 WIN=$(xdotool search --sync --name Kinora | head -1)
@@ -196,7 +196,7 @@ xdotool windowfocus --sync "$WIN" 2>/dev/null || true
 xdotool mousemove 683 300; sleep 0.5
 MORE_X=${KINORA_MORE_X:-1300}
 # Rows of the ⋯ menu for a photo at the wide width (see the 12-more-menu screenshot).
-ROW_SHOW_IN_FOLDER=262; ROW_WALLPAPER=298
+ROW_SHOW_IN_FOLDER=262; ROW_WALLPAPER=334
 click "$MORE_X" 24; sleep 1; shot more-menu; alive
 click 1150 $ROW_SHOW_IN_FOLDER; sleep 1.5
 wait_for 5 grep -q "xdg-open $PHOTOS\$" "$SANDBOX/tools.log" \
