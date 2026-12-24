@@ -134,12 +134,19 @@ fn with_image_crate(format: Format, request: &Request<'_>) -> Result<Decoded, De
     }
     .ok_or_else(|| DecodeError::corrupt("unexpected buffer size"))?;
     color::to_srgb(&mut rgba, icc.as_deref());
-    let frames = if request.animation && matches!(format, Format::Gif | Format::WebP | Format::Png)
-    {
-        animation::frames(request.bytes, format, request.max_bytes)
-    } else {
-        None
-    };
+    let mut frames =
+        if request.animation && matches!(format, Format::Gif | Format::WebP | Format::Png) {
+            animation::frames(request.bytes, format, request.max_bytes)
+        } else {
+            None
+        };
+    // Same colour conversion for every frame, or an ICC-tagged animation jumps in colour
+    // between the still first frame and the animation (DEC-16).
+    if icc.is_some() {
+        for frame in frames.iter_mut().flatten() {
+            color::to_srgb(&mut frame.image, icc.as_deref());
+        }
+    }
     let size = (rgba.width, rgba.height);
     Ok(finish(rgba, format, size, frames))
 }

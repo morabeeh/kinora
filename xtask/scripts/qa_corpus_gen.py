@@ -375,6 +375,18 @@ def animations():
                        loop=0, lossless=True)
         add(f"webp-delay-{label}.webp", "frames=3;" + QUAD, f"animated WebP delay {ms} ms")
     BASES.extend(["gif-delay-20ms.gif", "apng-delay-20ms.png", "webp-delay-20ms.webp"])
+    # ICC-tagged animations: every frame must be converted like the first (judged on the
+    # last frame's centre colour).
+    icc = os.path.join(WORK, "p3.icc")
+    if subprocess.run([PROBE, "icc", "p3", icc], capture_output=True).returncode == 0:
+        prof = open(icc, "rb").read()
+        p3 = [Image.new("RGB", (16, 16), (187, 105, 62)) for _ in range(3)]  # sRGB (200,100,50) in P3
+        for i, f in enumerate(p3):
+            f.putpixel((0, 0), (i * 100, 0, 0))  # frames must differ, or Pillow merges them
+        for ext, kw in (("png", {}), ("webp", {"lossless": True})):
+            p3[0].save(path(f"anim-icc-p3.{ext}"), save_all=True, append_images=p3[1:], duration=100, loop=0,
+                       icc_profile=prof, **kw)
+            add(f"anim-icc-p3.{ext}", "rgb=200,100,50;last=200,100,50", "animated + P3 ICC: all frames converted")
     # Thousands of frames.
     many = [Image.new("RGB", (16, 16), (i % 256, (i * 7) % 256, 0)) for i in range(5000)]
     many[0].save(path("gif-5000-frames.gif"), save_all=True, append_images=many[1:], duration=20, loop=0)

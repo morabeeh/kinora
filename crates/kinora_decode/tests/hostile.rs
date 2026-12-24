@@ -295,3 +295,21 @@ fn read_file_refuses_non_files() {
     assert_eq!(kinora_decode::read_file(&file).unwrap(), b"abc");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// DEC-16: animation frames skipped the ICC conversion that the first (still) frame got.
+#[test]
+fn animation_frames_get_the_same_colour_conversion() {
+    // 3 frames of sRGB (200, 100, 50) stored as Display P3 values (187, 105, 62) + P3 ICC.
+    let decoded = decode(&Request::new(&qa_fixture("apng-icc-p3.png"))).unwrap();
+    let frames = decoded.frames.as_ref().expect("animated");
+    assert_eq!(frames.len(), 3);
+    for frame in std::iter::once(&decoded.image).chain(frames.iter().map(|f| &f.image)) {
+        let at = usize::try_from((8 * frame.width + 8) * 4).unwrap();
+        let centre = &frame.pixels[at..at + 3];
+        let close = centre
+            .iter()
+            .zip([200u8, 100, 50])
+            .all(|(&got, want)| got.abs_diff(want) <= 3);
+        assert!(close, "{centre:?}");
+    }
+}

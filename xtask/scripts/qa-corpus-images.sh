@@ -83,6 +83,15 @@ else:
                 exp = [int(v) for v in want[4:].split(",")]
                 if max(abs(a - b) for a, b in zip(got, exp)) > 8:
                     fail = f"wrong colour: centre={got} want {exp}"
+        elif want.startswith("last="):
+            got = field("last=")
+            if got in ("", "-"):
+                fail = "expected animation frames"
+            else:
+                g = [int(v) for v in got.split(",")[:3]]
+                exp = [int(v) for v in want[5:].split(",")]
+                if max(abs(a - b) for a, b in zip(g, exp)) > 8:
+                    fail = f"wrong colour in the animation: last={g} want {exp}"
         elif want.startswith("frames>="):
             n = int(field("frames=") or 0)
             if n < int(want[8:]):

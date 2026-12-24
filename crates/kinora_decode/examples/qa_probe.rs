@@ -162,13 +162,19 @@ fn probe(args: &[String], thumb: bool) -> Res<()> {
 fn print_ok(decoded: &Decoded, ms: u128) {
     let (quad, centre) = describe(&decoded.image);
     let frames = decoded.frames.as_ref().map_or(0, Vec::len);
+    // Centre of the last frame, to compare animation colours with the still image.
+    let last = decoded
+        .frames
+        .as_ref()
+        .and_then(|f| f.last())
+        .map_or_else(|| "-".to_owned(), |f| describe(&f.image).1);
     let delays: Vec<String> = decoded
         .frames
         .as_ref()
         .map(|f| f.iter().take(3).map(|f| f.delay_ms.to_string()).collect())
         .unwrap_or_default();
     println!(
-        "ok\t{}\t{}x{}\tfull={}x{}\tframes={frames}\tms={ms}\tquad={quad}\tcentre={centre}\tdelays={} alpha={}",
+        "ok\t{}\t{}x{}\tfull={}x{}\tframes={frames}\tms={ms}\tquad={quad}\tcentre={centre}\tdelays={} alpha={}\tlast={last}",
         decoded.format.name(),
         decoded.image.width,
         decoded.image.height,
