@@ -190,6 +190,7 @@ export component AppWindow inherits Window {
     changed height => { root.resized(); }
 
     title: root.file-name == "" ? @tr("Kinora") : root.file-name + " – " + @tr("Kinora");
+    icon: @image-url("app-icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: Theme.min-window-width;

@@ -1,0 +1,29 @@
+Libraries bundled with the Kinora Windows installer
+====================================================
+
+Kinora itself is licensed under the GNU General Public License v3.0 or later
+(LICENSE.txt). The Rust libraries compiled into kinora.exe are listed with their
+licences in THIRD_PARTY_NOTICES.md. These separate DLLs are shipped next to it and
+loaded dynamically:
+
+libmpv-2.dll — mpv (https://mpv.io), video playback
+  Build: shinchiro/mpv-winbuild-cmake release 20261210,
+         mpv-dev-x86_64-20261210-git-afd386480c.7z
+         SHA-256 9F7CB0C52E4E1297AA5AB2E33FE59273B81646A8D93B9361042D8D4C875D3AF5
+  Licence: GPL-2.0-or-later (this build includes GPL components; compatible with
+           Kinora's GPL-3.0-or-later). Source code: https://github.com/mpv-player/mpv
+           at commit afd386480c, build scripts: https://github.com/shinchiro/mpv-winbuild-cmake
+           (they list the versions and sources of FFmpeg and the other libraries inside).
+
+heif.dll — libheif (https://github.com/strukturag/libheif), HEIC/HEIF images
+  Licence: LGPL-3.0-or-later (licenses/libheif.txt). Built by vcpkg (x64-windows).
+
+libde265.dll — libde265 (https://github.com/strukturag/libde265), HEVC decoding for HEIC
+  Licence: LGPL-3.0-or-later (licenses/libde265.txt). Built by vcpkg (x64-windows).
+
+Other DLLs in this folder come from the same vcpkg build of libheif (its dependencies);
+their licences are in the vcpkg ports (https://github.com/microsoft/vcpkg).
+
+Source code: the upstream repositories above, at the versions given. (Before a public
+release, the project will also attach the exact source archives of these libraries to
+the GitHub release, as the GPL/LGPL ask of anyone distributing their binaries.)

@@ -1,0 +1,20 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Kinora
+Upstream-Contact: https://github.com/morabeeh/kinora/issues
+Source: https://github.com/morabeeh/kinora
+
+Files: *
+Copyright: The Kinora contributors
+License: GPL-3.0-or-later
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Files: usr/share/icons/*
+Copyright: The Kinora contributors
+License: GPL-3.0-or-later
+
+Comment:
+ The binary statically includes Rust crates under MIT, Apache-2.0, BSD, Zlib,
+ ISC, MPL-2.0, Unicode-3.0, CC0-1.0, BSL-1.0 and other GPL-compatible licences,
+ and Fluent UI System Icons (MIT, Microsoft Corporation); see
+ THIRD_PARTY_NOTICES.md in this folder. libmpv, libheif and libde265 (LGPL) are
+ used as separate system libraries (dynamically linked).

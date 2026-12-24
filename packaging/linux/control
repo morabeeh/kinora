@@ -1,0 +1,17 @@
+Package: kinora
+Version: @VERSION@
+Section: graphics
+Priority: optional
+Architecture: amd64
+Maintainer: The Kinora contributors <https://github.com/morabeeh/kinora/issues>
+Installed-Size: @SIZE_KB@
+Depends: libc6 (>= @GLIBC@), libgcc-s1, libmpv2, libheif1, libheif-plugin-libde265, libfontconfig1, libxkbcommon0, libgl1, libegl1, libwayland-client0, libx11-6, libxcursor1, libxi6, libxrandr2
+Recommends: xdg-desktop-portal, desktop-file-utils
+Homepage: https://github.com/morabeeh/kinora
+Description: fast, private photo and video viewer
+ Kinora opens a photo or video from the file manager and lets you flick
+ through the whole folder with the arrow keys. It reads JPEG, PNG, WebP,
+ HEIC, AVIF, JPEG XL and more, plays videos with libmpv, and offers basic
+ editing (crop, rotate, straighten, adjustments) that keeps the metadata.
+ .
+ No accounts, no cloud, no telemetry. It adapts to low-end PCs (Lite mode).

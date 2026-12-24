@@ -463,6 +463,40 @@ mod tests {
         );
     }
 
+    /// The `.desktop` file the packages install must be the one the app writes for
+    /// portable runs (with `Exec=kinora`). `KINORA_WRITE_PACKAGING=1` regenerates it.
+    #[test]
+    fn packaged_desktop_file_matches() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/linux")
+            .join(format!("{APP_ID}.desktop"));
+        let expected = desktop_entry_text("kinora");
+        if std::env::var_os("KINORA_WRITE_PACKAGING").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            actual, expected,
+            "regenerate with KINORA_WRITE_PACKAGING=1 cargo test -p kinora_platform"
+        );
+    }
+
+    /// The Windows installer registers every extension the app lists.
+    #[test]
+    fn windows_installer_lists_every_extension() {
+        let nsh = include_str!("../../../packaging/windows/extensions.nsh");
+        for ext in IMAGE_EXTENSIONS.iter().chain(VIDEO_EXTENSIONS) {
+            assert!(
+                nsh.contains(&format!("!insertmacro Assoc {ext}\n")),
+                "{ext}"
+            );
+            assert!(
+                nsh.contains(&format!("!insertmacro Unassoc {ext}\n")),
+                "{ext}"
+            );
+        }
+    }
+
     #[test]
     fn own_entry_name() {
         assert!(is_own_entry(Path::new(

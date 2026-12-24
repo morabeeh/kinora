@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Kinora's app icon (original artwork for this project, GPL-3.0-or-later like the code):
+       a photo frame with a sun and hills, and a play badge — photos and videos. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b9bff"/>
+      <stop offset="1" stop-color="#0b3f94"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#bg)"/>
+  <rect x="100" y="124" width="312" height="240" rx="30" fill="#0b3f94" fill-opacity="0.35" stroke="#ffffff" stroke-width="28"/>
+  <circle cx="190" cy="206" r="32" fill="#ffd54a"/>
+  <path d="M114 350 L216 248 L280 312 L322 270 L398 350 Z" fill="#ffffff"/>
+  <circle cx="380" cy="372" r="74" fill="#0a2f73" stroke="#ffffff" stroke-width="16"/>
+  <path d="M357 334 L414 372 L357 410 Z" fill="#ffffff"/>
+</svg>

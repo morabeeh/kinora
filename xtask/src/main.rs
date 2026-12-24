@@ -9,12 +9,17 @@
 
 use std::process::{Command, ExitCode};
 
+mod package;
+
 const HELP: &str = "\
 Usage: cargo xtask <command>
 
 Commands:
   check-all   fmt --check, clippy (-D warnings), tests, cargo deny — stops at the first failure
   licenses    regenerate THIRD_PARTY_NOTICES.md with cargo-about
+  icons       render packaging/icons/kinora.svg to PNG/ICO/ICNS and the window icon
+  deb         build target/packages/kinora_<version>_amd64.deb (after a release build)
+  macos-app   build target/packages/Kinora.app (after a release build on macOS)
   help        show this message";
 
 fn main() -> ExitCode {
@@ -22,6 +27,9 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         Some("check-all") => check_all(),
         Some("licenses") => licenses(),
+        Some("icons") => package::icons(),
+        Some("deb") => package::deb(),
+        Some("macos-app") => package::macos_app(),
         Some("help" | "-h" | "--help") | None => {
             println!("{HELP}");
             Ok(())

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kinora
+GenericName=Photo and video viewer
+Comment=View photos and videos quickly
+Exec=kinora %F
+Icon=io.github.morabeeh.Kinora
+Terminal=false
+Categories=Graphics;Viewer;AudioVideo;Player;
+Keywords=photo;picture;image;video;viewer;
+StartupNotify=true
+MimeType=image/jpeg;image/png;image/apng;image/gif;image/webp;image/heic;image/heif;image/avif;image/bmp;image/vnd.microsoft.icon;image/tiff;image/x-tga;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-portable-anymap;image/qoi;image/x-dds;image/vnd.radiance;image/x-exr;image/svg+xml;image/svg+xml-compressed;image/jxl;video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/x-ms-wmv;video/x-flv;video/mp2t;video/3gpp;video/3gpp2;video/ogg;video/mpeg;video/h264;video/h265;

@@ -1,0 +1,42 @@
+# Flatpak manifest (Flathub submission later; not built in CI yet).
+#   flatpak-builder --user --install build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml
+# Cargo sources must be vendored for Flathub (flatpak-cargo-generator.py → cargo-sources.json).
+id: io.github.morabeeh.Kinora
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: kinora
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  # Photos and videos anywhere the user opens them; Trash, rename and Save a copy write next
+  # to the file, so the documents portal alone is not enough.
+  - --filesystem=host
+  # Show in folder (Nemo, Nautilus…).
+  - --talk-name=org.freedesktop.FileManager1
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/kinora/cargo
+modules:
+  # libmpv and libheif are not in the Freedesktop runtime; Flathub has shared modules for
+  # both (flathub/shared-modules: libmpv, and libheif with libde265). Add them here when
+  # submitting; they are LGPL and linked dynamically, as on every platform.
+  - name: kinora
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --locked -p kinora_app
+      - install -Dm755 target/release/kinora /app/bin/kinora
+      - install -Dm644 packaging/linux/io.github.morabeeh.Kinora.desktop /app/share/applications/io.github.morabeeh.Kinora.desktop
+      - install -Dm644 packaging/linux/io.github.morabeeh.Kinora.metainfo.xml /app/share/metainfo/io.github.morabeeh.Kinora.metainfo.xml
+      - install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.morabeeh.Kinora.svg /app/share/icons/hicolor/scalable/apps/io.github.morabeeh.Kinora.svg
+      - for s in 16 24 32 48 64 128 256 512; do install -Dm644 packaging/icons/hicolor/${s}x${s}/apps/io.github.morabeeh.Kinora.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.morabeeh.Kinora.png; done
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

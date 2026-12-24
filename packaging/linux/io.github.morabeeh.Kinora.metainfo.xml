@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata (software centres, Flathub). Validate: appstreamcli validate <file> -->
+<component type="desktop-application">
+  <id>io.github.morabeeh.Kinora</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kinora</name>
+  <summary>View photos and videos quickly</summary>
+  <description>
+    <p>
+      Kinora is a fast, private photo and video viewer. Open a photo from your file manager and
+      flick through the whole folder with the arrow keys; videos play in the same window.
+    </p>
+    <ul>
+      <li>JPEG, PNG, WebP, GIF, HEIC, AVIF, JPEG XL, TIFF, SVG and more; MP4, MKV, WebM and the formats mpv plays</li>
+      <li>Zoom, rotate, slideshow, info panel with camera details</li>
+      <li>Basic editing: crop, rotate, straighten and simple adjustments, saved as a copy with the metadata kept</li>
+      <li>Open with another app, move to the Trash with Undo, rename, set as wallpaper</li>
+      <li>Works well on older and low-end PCs (automatic Lite mode)</li>
+      <li>No accounts, no cloud, no telemetry, no network access</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.morabeeh.Kinora.desktop</launchable>
+  <url type="homepage">https://github.com/morabeeh/kinora</url>
+  <url type="bugtracker">https://github.com/morabeeh/kinora/issues</url>
+  <developer id="io.github.morabeeh">
+    <name>The Kinora contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>kinora</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <categories>
+    <category>Graphics</category>
+    <category>Viewer</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-24">
+      <description>
+        <p>First packaged build: viewer, video, file actions and basic editing.</p>
+      </description>
+    </release>
+  </releases>
+</component>

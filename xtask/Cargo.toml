@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Only for `cargo xtask icons` (both already in the tree through kinora_decode).
+image = { workspace = true }
+resvg = { workspace = true }
 
 [lints]
 workspace = true
