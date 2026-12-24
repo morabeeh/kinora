@@ -247,17 +247,19 @@ pub const CACHE_MB_RANGE: (u64, u64) = (32, 4096);
 /// defaults, each top-level key (and each key of a nested table such as `[video]`) is
 /// tried on its own and kept only if the whole record still deserialises.
 fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
-    let Ok(toml::Value::Table(mut base)) = toml::Value::try_from(Settings::default()) else {
+    // Round-trips through TOML text on purpose: `toml::from_str::<Settings>` is already in
+    // the binary, a `toml::Value` deserializer for `Settings` added ~64 KB to the release binary.
+    let parse = |table: &toml::Table| toml::from_str::<Settings>(&table.to_string()).ok();
+    let base = toml::to_string(&Settings::default())
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok());
+    let Some(mut base) = base else {
         return (
             Settings::default(),
             vec!["could not read the settings".to_owned()],
         );
     };
-    let fits = |table: &toml::Table| {
-        toml::Value::Table(table.clone())
-            .try_into::<Settings>()
-            .is_ok()
-    };
+    let fits = |table: &toml::Table| parse(table).is_some();
     let mut rejected = Vec::new();
     for (key, value) in user {
         match (base.get(&key).cloned(), value) {
@@ -286,9 +288,7 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
             }
         }
     }
-    let settings = toml::Value::Table(base)
-        .try_into::<Settings>()
-        .unwrap_or_default();
+    let settings = parse(&base).unwrap_or_default();
     let note = format!(
         "invalid values ignored (defaults used): {}",
         rejected.join(", ")
