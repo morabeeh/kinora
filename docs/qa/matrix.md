@@ -69,3 +69,11 @@ First run (850aacc, 2 rounds per case):
 | windows-2022 | `cargo test`: `kinora_video` player test failed with STATUS_DLL_NOT_FOUND (a DLL load check was added to find out which DLL) |
 | macos-14 | cancelled after 1 s without a runner (re-run) |
 | macos-15-intel, macos-13 | not finished before the second run replaced them |
+
+Second run (a75151f):
+
+| runner | result |
+|---|---|
+| windows-2025 | **all green**: clippy, tests ×2, smoke matrix, installer install → run JXL/HEIC/AVIF (Skia + software) + MP4 → uninstall, twice |
+| windows-2022 | tests fail: `libmpv-2.dll` can't load because **`vulkan-1.dll` is missing** (PKG-VULKAN) |
+| macos-14, macos-15 | cancelled: "not acquired by a hosted runner" (GitHub arm64 capacity) |
