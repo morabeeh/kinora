@@ -18,7 +18,7 @@ pub fn load() -> Settings {
         Ok(text) => {
             let (settings, error) = Settings::from_toml(&text);
             if let Some(error) = error {
-                tracing::warn!(%error, path = %path.display(), "settings file is invalid; using defaults");
+                tracing::warn!(%error, path = %path.display(), "settings file has problems; those values use defaults");
             }
             settings
         }
