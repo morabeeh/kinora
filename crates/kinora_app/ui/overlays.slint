@@ -151,8 +151,17 @@ export component ConfirmDialog inherits Rectangle {
     accessible-label: root.title;
     accessible-description: root.message;
     TouchArea { }  // modal: clicks behind the dialog do nothing
+    // Holds the keyboard focus for the whole dialog; it presents itself to screen readers as
+    // the control that Tab / the arrows selected (`focused`), so that control is announced.
     FocusScope {
         init => { self.focus(); }
+        accessible-role: button;  // must be constant; the check box shows as a checkable button
+        accessible-label: root.focused == 0 ? root.check-text : root.focused == 1 ? @tr("Cancel")
+            : root.focused == 2 ? root.extra-text : root.confirm-text;
+        accessible-description: root.title;
+        accessible-checkable: root.focused == 0;
+        accessible-checked: root.focused == 0 && root.checked;
+        accessible-action-default => { root.key(Key.Return); }
         key-pressed(event) => {
             root.key(event.text);
             accept  // every key stays in the dialog
