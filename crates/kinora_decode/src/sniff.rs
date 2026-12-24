@@ -142,6 +142,59 @@ fn by_extension(bytes: &[u8], extension: &str) -> Option<Format> {
     }
 }
 
+/// `false` when a WebP file's ICC, EXIF or XMP chunk claims more bytes than the file has.
+///
+/// `image-webp` allocates a metadata chunk's *claimed* size before reading it (up to 4 GB
+/// for a 300-byte file; found by fuzzing): on Windows that commit can fail and abort the
+/// process. Callers skip the metadata of such a file (the pixels may still decode).
+/// Mirrors where image-webp looks: the top-level chunks, and the first two sub-chunks of
+/// the first animation frame (`ANMF`), which it records under their own names.
+#[must_use]
+pub fn webp_metadata_in_bounds(bytes: &[u8]) -> bool {
+    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let header = |position: u64| {
+        let at = usize::try_from(position).ok()?;
+        let [k0, k1, k2, k3, s0, s1, s2, s3] = *bytes.get(at..)?.first_chunk::<8>()?;
+        let size = u64::from(u32::from_le_bytes([s0, s1, s2, s3]));
+        Some((
+            [k0, k1, k2, k3],
+            size,
+            position.saturating_add(8).saturating_add(size),
+        ))
+    };
+    let lies = |kind: [u8; 4], end: u64| end > len && matches!(&kind, b"ICCP" | b"EXIF" | b"XMP ");
+    let mut first_frame = true;
+    // Chunk headers start after `RIFF`, the size and `WEBP`; sizes are padded to even.
+    let mut position: u64 = 12;
+    while let Some((kind, size, end)) = header(position) {
+        if lies(kind, end) {
+            return false;
+        }
+        if &kind == b"ANMF" && first_frame {
+            first_frame = false;
+            // image-webp reads the second sub-chunk header from wherever its reader is (right
+            // after the first header) rather than after the first sub-chunk's data, so
+            // both places are checked.
+            let first = position.saturating_add(8 + 16);
+            if let Some((sub_kind, sub_size, sub_end)) = header(first) {
+                let second = [
+                    first.saturating_add(8),
+                    sub_end.saturating_add(sub_size & 1),
+                ];
+                let seconds = second
+                    .into_iter()
+                    .filter_map(header)
+                    .any(|(k, _, e)| lies(k, e));
+                if lies(sub_kind, sub_end) || seconds {
+                    return false;
+                }
+            }
+        }
+        position = end.saturating_add(size & 1);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +223,44 @@ mod tests {
             sniff(b"<?xml version=\"1.0\"?>\n<svg xmlns=", Some("txt")),
             Some(Format::Svg)
         );
+    }
+
+    #[test]
+    fn webp_metadata_bounds() {
+        let webp = |chunk: &[u8], size: u32| {
+            let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+            b.extend_from_slice(&[0; 10]);
+            b.extend_from_slice(b"VP8 \x03\0\0\0abc\0");
+            b.extend_from_slice(chunk);
+            b.extend_from_slice(&size.to_le_bytes());
+            b.extend_from_slice(b"MM\0\x2a");
+            b
+        };
+        assert!(webp_metadata_in_bounds(&webp(b"EXIF", 4)));
+        // The fuzzer's find: an EXIF chunk claiming 3.2 GB in a tiny file.
+        assert!(!webp_metadata_in_bounds(&webp(b"EXIF", 3_203_137_876)));
+        assert!(!webp_metadata_in_bounds(&webp(b"ICCP", 5)));
+        assert!(!webp_metadata_in_bounds(&webp(b"XMP ", u32::MAX)));
+        // A truncated image chunk alone is fine (the decoder reports that itself).
+        assert!(webp_metadata_in_bounds(&webp(b"VP8L", u32::MAX)));
+        assert!(webp_metadata_in_bounds(b"RIFF"));
+        // Second fuzzer find: the lie hides in the first animation frame's sub-chunks.
+        let mut anim = b"RIFF\x20\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+        anim.extend_from_slice(&[0; 10]);
+        anim.extend_from_slice(b"ANMF\xb8\x01\0\0");
+        anim.extend_from_slice(&[0; 16]);
+        anim.extend_from_slice(b"XMP \x02\x56\xb7\xcf<x/>");
+        assert!(!webp_metadata_in_bounds(&anim));
+        let at = anim.len() - 12;
+        anim[at..at + 4].copy_from_slice(b"VP8L");
+        assert!(webp_metadata_in_bounds(&anim));
+        // Third find: the lie sits right after the first sub-chunk *header*.
+        let mut seq = b"RIFF\x20\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+        seq.extend_from_slice(&[0; 10]);
+        seq.extend_from_slice(b"ANMF\xb8\x89\x47\x4e");
+        seq.extend_from_slice(&[0; 16]);
+        seq.extend_from_slice(b"\x04\x02\0\0\0\0\x17\0XMP 3y\x8e\xfe<x/>");
+        assert!(!webp_metadata_in_bounds(&seq));
     }
 
     #[test]

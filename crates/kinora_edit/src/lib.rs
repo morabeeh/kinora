@@ -12,6 +12,8 @@ pub mod adjust;
 mod cancel;
 mod encode;
 mod error;
+#[doc(hidden)]
+pub mod fuzz_api;
 pub mod geometry;
 mod jpeg;
 mod metadata;

@@ -1,0 +1,6 @@
+target/
+artifacts/
+coverage/
+# Corpus entries libFuzzer adds while running; only the hand-picked seeds are committed.
+corpus/*/*
+!corpus/*/seed-*

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Image Viewer
+Name[de]=Bildbetrachter
+Exec=eog %U
+TryExec=eog
+MimeType=image/jpeg;image/png;
+Icon=org.gnome.eog
+OnlyShowIn=GNOME;X-Cinnamon;

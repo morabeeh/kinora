@@ -322,6 +322,86 @@ fn hostile_input_is_an_error_not_a_crash() {
     }
 }
 
+/// Every hand-made or fuzzer-found damaged file in `test_data/corrupt/` (Phase 8): an
+/// error or a picture within the limit, never a panic, a hang or a huge allocation.
+#[test]
+fn corrupt_files_are_handled() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test_data/corrupt");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        // `upstream/` holds inputs that crash a dependency we can't fix (fuzz/README.md).
+        if path.is_dir() {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let ext = path.extension().and_then(|e| e.to_str());
+        for target in [None, Some((64, 48))] {
+            let request = Request::new(&bytes)
+                .extension(ext)
+                .target(target)
+                .max_bytes(64 << 20);
+            if let Ok(d) = decode(&request) {
+                assert!(d.image.byte_size() <= 64 << 20, "{}", path.display());
+            }
+        }
+        let _ = kinora_decode::read_exif_summary(&bytes);
+        let _ = kinora_decode::read_exif_details(&bytes);
+        let _ = kinora_decode::embedded_thumbnail(&bytes);
+        count += 1;
+    }
+    assert!(count >= 20, "only {count} files in {}", dir.display());
+}
+
+#[test]
+fn webp_metadata_chunk_claiming_gigabytes_is_skipped() {
+    // Fuzzer find: a 258-byte WebP whose EXIF chunk claims 3.2 GB; image-webp would
+    // allocate that much before reading.
+    let bytes = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data/corrupt/webp-exif-claims-3gb.webp"),
+    )
+    .unwrap();
+    assert!(!kinora_decode::webp_metadata_in_bounds(&bytes));
+    assert!(kinora_decode::webp_metadata_in_bounds(&fixture(
+        "anim.webp"
+    )));
+    let _ = decode(&Request::new(&bytes));
+}
+
+#[test]
+fn orientation_is_the_same_on_the_scaled_and_full_paths() {
+    // Fuzzer find: an orientation entry with count 256 (garbage). The full decode (image
+    // crate) ignores it; the scaled-JPEG path (kamadak-exif) must ignore it too.
+    let bytes = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data/corrupt/jpeg-orientation-count-256.jpg"),
+    )
+    .unwrap();
+    let full = decode(&Request::new(&bytes)).unwrap();
+    let scaled = decode(&Request::new(&bytes).target(Some((40, 30)))).unwrap();
+    assert!(scaled.is_reduced());
+    assert_eq!(full.full_size, scaled.full_size);
+    assert_eq!(full.full_size, (160, 120));
+    assert_eq!(
+        kinora_decode::read_exif_summary(&bytes).orientation,
+        kinora_decode::Orientation::Normal
+    );
+    // An IFD0 whose "next IFD" points at itself: kamadak-exif rejects the whole block, the
+    // `image` reader still finds orientation 6. Both decode paths must agree.
+    let bytes = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data/corrupt/jpeg-exif-ifd-loop.jpg"),
+    )
+    .unwrap();
+    let full = decode(&Request::new(&bytes)).unwrap();
+    let scaled = decode(&Request::new(&bytes).target(Some((6, 8)))).unwrap();
+    assert!(scaled.is_reduced());
+    assert_eq!(full.full_size, (12, 16));
+    assert_eq!(scaled.full_size, full.full_size);
+    assert!(scaled.image.width < scaled.image.height);
+}
+
 #[test]
 fn decompression_bomb_header_is_rejected_before_allocating() {
     // A valid PNG whose IHDR claims 100 000 × 100 000 pixels (40 GB of RGBA).

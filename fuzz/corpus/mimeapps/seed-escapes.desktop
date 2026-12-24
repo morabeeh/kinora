@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Esc
+Exec=sh -c "echo \\"hi\\" \\$HOME \\`id\\`" %u %k %F
+MimeType=image/*\;x;;
+[Desktop Action new]
+Exec=other

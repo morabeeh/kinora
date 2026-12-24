@@ -1,0 +1,72 @@
+# Fuzz smoke test (Phase 8): every cargo-fuzz target for ~60 s on Linux. Fails on a crash,
+# hang or out-of-memory and uploads the offending input. Long runs are done locally
+# (fuzz/README.md). Kept separate from ci.yml: nightly toolchain, own concurrency group.
+name: Fuzz
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "60"
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz smoke (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # libheif (HEIC decode target) and NASM (rav1d, AVIF); nothing UI-related is fuzzed.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libheif-dev libheif-plugin-libde265 nasm
+
+      # The repository pins stable in rust-toolchain.toml; cargo-fuzz needs nightly
+      # (sanitizer flags), used only as `cargo +nightly` here.
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          key: fuzz-nightly
+
+      - name: Build fuzz targets
+        run: cargo +nightly fuzz build
+
+      # KINORA_FUZZ_SKIP_AVIF: known rav1d abort on damaged AV1 data (fuzz/README.md,
+      # "Findings"); it would make every run red without telling us anything new.
+      - name: Run each target
+        env:
+          KINORA_FUZZ_SKIP_AVIF: "1"
+        run: fuzz/run.sh "${{ inputs.seconds || '60' }}"
+
+      - name: Upload crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

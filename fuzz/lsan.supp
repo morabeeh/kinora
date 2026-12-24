@@ -1,0 +1,4 @@
+# Known upstream leak, not ours (fuzz/README.md "Findings"): rav1d 1.1.0's C-API
+# `dav1d_picture_unref` replaces the picture with `Default`, which allocates a fresh
+# `itut_t35` Arc that is never freed (96 bytes per decoded AVIF, via avif-decode).
+leak:dav1d_picture_unref

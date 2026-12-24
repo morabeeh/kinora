@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Quoted\sApp
+Exec="/opt/My App/bin/app" --title "%c" --icon %i -- %f %%
+Icon=app
+Path=/opt/My App
+Terminal=false
+NoDisplay=false
