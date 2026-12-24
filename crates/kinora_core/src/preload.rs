@@ -38,23 +38,30 @@ pub fn plan(
     let mut jobs = vec![(current, Priority::Current)];
     let step = |distance: usize, forward: bool| -> Option<usize> {
         if forward {
-            let target = current.checked_add(distance)?;
-            if target < len {
-                Some(target)
+            // `len - current` items remain ahead (current < len), so no addition can
+            // overflow even for an absurd `len`.
+            let room = len - current;
+            if distance < room {
+                Some(current + distance)
             } else if wrap {
-                Some(target % len)
+                Some(distance - room)
             } else {
                 None
             }
         } else if let Some(target) = current.checked_sub(distance) {
             Some(target)
         } else if wrap {
-            Some((current + len - distance % len) % len)
+            // distance <= len - 1 and current < distance here, so this cannot underflow.
+            Some(len - (distance - current))
         } else {
             None
         }
     };
     let forward = direction == Direction::Forward;
+    // Further than `len - 1` only revisits items (with wrap) or finds none, so cap the
+    // loops: a huge budget must not spin or build a huge list (CORE-11).
+    let reach = len.saturating_sub(1);
+    let (ahead, behind) = (ahead.min(reach), behind.min(reach));
     for distance in 1..=ahead {
         if let Some(index) = step(distance, forward) {
             let priority = if distance == 1 {
@@ -70,12 +77,10 @@ pub fn plan(
             jobs.push((index, Priority::Neighbour));
         }
     }
-    let mut seen = Vec::with_capacity(jobs.len());
-    jobs.retain(|(index, _)| {
-        let fresh = !seen.contains(index);
-        seen.push(*index);
-        fresh
-    });
+    // A set, not `Vec::contains`: with wrap on a short list both directions meet, and a
+    // big budget must not make this quadratic.
+    let mut seen = std::collections::HashSet::with_capacity(jobs.len());
+    jobs.retain(|(index, _)| seen.insert(*index));
     jobs
 }
 
@@ -130,5 +135,54 @@ mod tests {
             plan(3, 10, Direction::Forward, 1, 0, false),
             vec![(3, Priority::Current), (4, Priority::Ahead)]
         );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn plans_are_valid_for_any_list(
+            len in proptest::prop_oneof![0usize..4, 0usize..20, proptest::strategy::Just(10_000usize), proptest::strategy::Just(usize::MAX)],
+            current_seed in proptest::prelude::any::<usize>(),
+            ahead in proptest::prop_oneof![0usize..5, proptest::strategy::Just(usize::MAX)],
+            behind in proptest::prop_oneof![0usize..5, proptest::strategy::Just(usize::MAX)],
+            forward in proptest::prelude::any::<bool>(),
+            wrap in proptest::prelude::any::<bool>(),
+        ) {
+            let current = if len == 0 { 0 } else { current_seed % len };
+            let direction = if forward { Direction::Forward } else { Direction::Backward };
+            // Keep the huge cases cheap to check: an `ahead` of usize::MAX on a 10,000
+            // list is a 10,000-entry plan (that is the point of the cap).
+            let plan = plan(current, len, direction, ahead.min(20_000), behind.min(20_000), wrap);
+            if len == 0 {
+                proptest::prop_assert!(plan.is_empty());
+                return Ok(());
+            }
+            proptest::prop_assert_eq!(plan.first().copied(), Some((current, Priority::Current)));
+            proptest::prop_assert!(plan.iter().all(|(i, _)| *i < len));
+            let mut seen: Vec<_> = plan.iter().map(|(i, _)| *i).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            proptest::prop_assert_eq!(seen.len(), plan.len(), "duplicates");
+            proptest::prop_assert!(plan.len() <= len);
+        }
+    }
+
+    #[test]
+    fn wrap_backward_matches_modular_arithmetic() {
+        for len in 1..12usize {
+            for current in 0..len {
+                let jobs = plan(current, len, Direction::Backward, len, 0, true);
+                for (distance, (index, _)) in jobs.iter().enumerate() {
+                    assert_eq!(*index, (current + len * 2 - distance) % len);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn huge_budgets_do_not_spin() {
+        let jobs = plan(0, 3, Direction::Forward, usize::MAX, usize::MAX, true);
+        assert_eq!(jobs.len(), 3);
+        let jobs = plan(usize::MAX - 1, usize::MAX, Direction::Backward, 2, 2, true);
+        assert_eq!(jobs.len(), 5);
     }
 }
