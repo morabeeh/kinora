@@ -1,7 +1,7 @@
 # Kinora architecture
 
-> Phase 0 snapshot: the crates exist, but only `kinora_app` contains code so far (an empty window).
-> The threading and data flow below is the **design** from PROJECT_BRIEF.md §7, and is filled in phase by phase.
+> State: v1 feature set implemented (Phases 2–7; Phase 8, hardening for 1.0, in progress). The design comes from PROJECT_BRIEF.md §7;
+> details of later phases are in the ADRs (`docs/adr/`), `docs/design/UI_SPEC.md` and the crate docs.
 
 ## Crates
 
@@ -17,13 +17,12 @@ graph TD
 
     app --> core & decode & cache & video & edit & platform
     decode --> core
-    cache --> core & decode
     edit --> core & decode
     video --> core
     platform --> core
 ```
 
-Rules: `kinora_core` depends on no other Kinora crate, and there are no cycles. Platform-specific code lives only in `kinora_platform`, plus the GL parts of `kinora_video`. `unsafe` is allowed only in those two crates. The arrows between library crates are planned and get added as real code needs them.
+Rules: `kinora_core` depends on no other Kinora crate, and there are no cycles. Platform-specific code lives only in `kinora_platform`, plus the GL parts of `kinora_video`. `unsafe` is allowed only in those two crates. The arrows are the actual dependencies; `kinora_cache` is generic and depends on no other Kinora crate.
 
 ## Threading model (images: implemented in Phase 2; mpv: Phase 3)
 
