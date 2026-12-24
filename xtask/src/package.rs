@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const APP_ID: &str = "io.github.morabeeh.Kinora";
+/// Debian's library folder name for the AppImage's architecture (`/usr/lib/<this>/`).
+const MULTIARCH: &str = "x86_64-linux-gnu";
 const HICOLOR_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128, 256, 512];
 
 fn root() -> PathBuf {
@@ -361,8 +363,15 @@ fn bundled_licences(appdir: &Path) -> Result<(), String> {
         let Some(name) = lib.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
+        // Only the system's library folders: other packages (browsers…) ship private
+        // copies of the same libraries elsewhere. linuxdeploy flattens subfolders such as
+        // `x86_64-linux-gnu/pulseaudio/` into `usr/lib/`, hence the second pattern.
         let owner = Command::new("dpkg-query")
-            .args(["--search", &format!("*/{name}")])
+            .args([
+                "--search",
+                &format!("*/{MULTIARCH}/{name}"),
+                &format!("*/{MULTIARCH}/*/{name}"),
+            ])
             .output()
             .map_err(io("dpkg-query (Debian/Ubuntu only)"))?;
         let text = String::from_utf8_lossy(&owner.stdout);
