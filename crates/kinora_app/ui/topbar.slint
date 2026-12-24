@@ -169,6 +169,7 @@ export component TopBar inherits Rectangle {
                 color: Theme.text-dim;
                 font-size: Theme.font-size-small;
                 accessible-label: @tr("Position in folder");
+                accessible-value: root.position;
             }
         }
 
@@ -219,14 +220,15 @@ export component TopBar inherits Rectangle {
             property <ToolButton> edit: { icon: Icons.edit, text: @tr("Edit"), label: @tr("Edit"), shortcut: "E", command: "edit" };
             property <ToolButton> open-with: {
                 icon: Icons.open, text: @tr("Open with"), label: @tr("Open with another app"),
-                command: "open-with", checked: root.open-with-open };
+                command: "open-with", checked: root.open-with-open, expandable: true, expanded: root.open-with-open };
             property <ToolButton> info: {
                 icon: root.info-on ? Icons.info-filled : Icons.info, label: @tr("Info"), shortcut: "I",
                 command: "info", checkable: true, checked: root.info-on };
             property <ToolButton> film: {
                 icon: root.filmstrip-on ? Icons.filmstrip-filled : Icons.filmstrip, label: @tr("Filmstrip"),
                 shortcut: "F", command: "filmstrip", checkable: true, checked: root.filmstrip-on };
-            property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More options"), command: "more", checked: root.more-open };
+            property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More options"), command: "more", checked: root.more-open,
+                expandable: true, expanded: root.more-open };
             property <ToolButton> full: {
                 icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
                 label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
