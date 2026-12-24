@@ -296,7 +296,7 @@ jobs:
       - name: Install flatpak-builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder xvfb python3-venv
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb python3-venv
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
       - name: Install pinned Rust toolchain
