@@ -11,7 +11,8 @@
 # Env: SOAK_FILES (5000), SOAK_LAPS (2), SOAK_STEP (seconds between key presses, 0.15),
 #      SOAK_SAMPLE (seconds between samples, 2), SOAK_SLIDESHOW (seconds of F5 slideshow, 20),
 #      SOAK_FOLDER (reuse a generated folder), SOAK_EXTRA_ENV (e.g. "MALLOC_ARENA_MAX=2"),
-#      KINORA_XVFB_DISPLAY (97).
+#      KINORA_XVFB_DISPLAY (97), SOAK_TRIM=1 (at the end: glibc `malloc_stats()` into the
+#      log and `malloc_trim(0)` through gdb, RSS before/after: allocator retention or live).
 # Output: <out>/samples.csv (t_s,lap,step,nav_count,rss_kb,hwm_kb,threads,fds) and
 #         <out>/summary.txt (start / plateau / max / end RSS, slope per 1,000 images).
 # Needs: Xvfb, xdotool, ImageMagick (convert), ffmpeg is not needed (videos come from
@@ -89,7 +90,7 @@ else
   printf 'theme = "dark"\nlite-mode = false\n[slideshow]\ninterval-seconds = 1\n' > "$KINORA_CONFIG_DIR/settings.toml"
   RUN=("$BIN" --new-window --renderer=hardware)
 fi
-FIRST=$(find "$FOLDER" -maxdepth 1 -type f -name 'f*' | sort | head -1)
+FIRST=$(find "$FOLDER" -maxdepth 1 -type f -name 'f*' | sort | sed -n 1p)
 # shellcheck disable=SC2086 # SOAK_EXTRA_ENV is a list of VAR=value words
 env ${SOAK_EXTRA_ENV:-} "${RUN[@]}" "$FIRST" > "$OUT/kinora.log" 2>&1 &
 APP=$!
@@ -122,9 +123,9 @@ sample_loop() {
 sample_loop & SAMPLER=$!
 
 # ------------------------------------------------------------------ walk
-wait_scan() { for _ in $(seq 1 100); do log | grep -q "folder scanned" && return 0; sleep 0.1; done; return 1; }
+wait_scan() { for _ in $(seq 1 100); do grep -q "folder scanned" "$OUT/kinora.log" && return 0; sleep 0.1; done; return 1; }
 wait_scan || { echo "FAIL: folder not scanned"; exit 1; }
-log | grep "folder scanned" | head -1
+grep -m1 "folder scanned" "$OUT/kinora.log"
 echo "slideshow (F5, 1 s) for ${SLIDESHOW} s"
 xdotool key F5; sleep "$SLIDESHOW"; xdotool key Escape; sleep 1
 xdotool key Home; sleep 1
@@ -145,6 +146,13 @@ done
 echo "idle 20 s"; echo "$LAPS idle" > "$STATE"; sleep 20
 kill -0 "$APP" 2>/dev/null || { echo "FAIL: kinora exited at the end"; exit 1; }
 sleep "$SAMPLE"; kill "$SAMPLER" 2>/dev/null; SAMPLER=
+if [ "${SOAK_TRIM:-0}" = 1 ]; then
+  rss() { awk '/^VmRSS/ {printf "%.0f", $2 / 1024}' "/proc/$APP/status"; }
+  before=$(rss)
+  gdb -p "$APP" -batch -ex 'call (void)malloc_stats()' -ex 'call (int)malloc_trim(0)' >/dev/null 2>&1 || true
+  sleep 1
+  echo "malloc_trim(0): RSS $before MB -> $(rss) MB" > "$OUT/trim.txt"
+fi
 xdotool key ctrl+q; sleep 3
 kill -0 "$APP" 2>/dev/null && { echo "WARN: still running after Ctrl+Q"; kill "$APP"; }
 APP=
@@ -153,7 +161,9 @@ APP=
 {
   echo "mode=$MODE files=$FILES laps=$LAPS step=${STEP}s extra_env=${SOAK_EXTRA_ENV:-none}"
   echo "painted images: $(log | grep -c 'navigation → pixel' || true), video first frames: $(log | grep -c 'video first frame' || true), decode failures: $(log | grep -c 'decode failed' || true)"
-  echo "panics/errors: $(log | grep -ciE 'panic|ERROR' || true)"
+  echo "panics / ERROR lines: $(log | grep -cE 'panicked| ERROR ' || true)"
+  [ -f "$OUT/trim.txt" ] && cat "$OUT/trim.txt"
+  log | grep -A3 '^Total (incl. mmap)' | sed 's/^/  malloc_stats: /' || true
   python3 -I - "$OUT/samples.csv" <<'EOF'
 import csv, statistics, sys
 rows = [r for r in csv.DictReader(open(sys.argv[1])) if int(r["rss_kb"]) > 0]

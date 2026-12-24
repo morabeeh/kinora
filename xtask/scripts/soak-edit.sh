@@ -150,7 +150,7 @@ stop_app
 {
   echo "mode=$MODE sessions=$SESSIONS (saved $SAVED copies) video steps=$VIDEOS extra_env=${SOAK_EXTRA_ENV:-none}"
   echo "edit sessions logged: $(grep -c 'edit preview stats' "$EDIT_LOG" || true); video first frames: $(grep -c 'video first frame' "$VIDEO_LOG" || true)"
-  echo "panics/errors: $(cat "$EDIT_LOG" "$VIDEO_LOG" | grep -ciE 'panic|ERROR' || true)"
+  echo "panics / ERROR lines: $(cat "$EDIT_LOG" "$VIDEO_LOG" | grep -cE 'panicked| ERROR ' || true)"
   python3 -I - "$OUT/edit.csv" "$OUT/video.csv" <<'EOF'
 import csv, statistics, sys
 for name, path in (("edit", sys.argv[1]), ("video", sys.argv[2])):

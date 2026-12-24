@@ -116,7 +116,7 @@ clean "$OUT/nav.log" | grep 'navigation → pixel' | grep 'cached=false' | grep 
 for i in $(seq 1 "$RUNS"); do
   start "$OUT/f10k/e00000.jpg" "$OUT/f10k$i.log"
   stop
-  clean "$OUT/f10k$i.log" | grep 'folder scanned' | grep -oE 'ms=[0-9]+' | head -1 | cut -d= -f2
+  clean "$OUT/f10k$i.log" | grep 'folder scanned' | grep -oE 'ms=[0-9]+' | sed -n 1p | cut -d= -f2
 done | stats "folder of 10,000 files, list ready" ms
 
 # 5. Video first frame: first video (mpv cold), then the next one (mpv warm).
@@ -127,4 +127,4 @@ for i in $(seq 1 3); do
 done
 for i in 1 2 3; do clean "$OUT/vid$i.log" | grep 'video first frame' | sed -n 1p | grep -oE 'ms=[0-9]+' | cut -d= -f2; done | stats "video first frame, first video" ms
 for i in 1 2 3; do clean "$OUT/vid$i.log" | grep 'video first frame' | sed -n 2p | grep -oE 'ms=[0-9]+' | cut -d= -f2; done | stats "video first frame, mpv warm" ms
-clean "$OUT/vid1.log" | grep -oE 'video first frame.*backend=[A-Za-z"]+' | head -1 | sed 's/^/  /'
+clean "$OUT/vid1.log" | grep -oE 'video first frame.*backend=[A-Za-z"]+' | sed -n 1p | sed 's/^/  /'
