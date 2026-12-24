@@ -638,7 +638,11 @@ impl Viewer {
                 self.sync_film();
                 self.show_current();
                 self.actions.last_trashed = Some((trashed, item));
-                if trash::can_undo() {
+                let in_top_bar = self.ui().is_some_and(|ui| ui.get_backend_b());
+                if trash::can_undo() && in_top_bar {
+                    // Backend B shows toasts as text in the top bar (no button there).
+                    self.toast_with_action(tr("Moved to Trash · Ctrl+Z to undo"), "", UNDO_TOAST);
+                } else if trash::can_undo() {
                     self.toast_with_action(tr("Moved to Trash"), tr("Undo"), UNDO_TOAST);
                 } else {
                     self.toast(tr("Moved to Trash"));

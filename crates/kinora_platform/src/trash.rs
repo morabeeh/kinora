@@ -322,13 +322,30 @@ mod imp {
             return Err(TrashError::Occupied);
         }
         let os = |e: trash::Error| TrashError::Os(e.to_string());
+        let wanted = location_key(&item.original);
         let newest = os_limited::list()
             .map_err(os)?
             .into_iter()
-            .filter(|i| i.original_path() == item.original)
+            .filter(|i| location_key(&i.original_path()) == wanted)
             .max_by_key(|i| i.time_deleted)
             .ok_or(TrashError::Gone)?;
         os_limited::restore_all([newest]).map_err(os)
+    }
+
+    /// A comparable form of a path on Windows: the folder resolved to its long name (the
+    /// Recycle Bin records `C:\Users\runneradmin\…` where we may hold `RUNNER~1`), no
+    /// `\\?\` prefix, case-insensitive.
+    #[cfg(windows)]
+    fn location_key(path: &Path) -> String {
+        let full = match (
+            path.parent().and_then(|d| std::fs::canonicalize(d).ok()),
+            path.file_name(),
+        ) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => path.to_path_buf(),
+        };
+        let text = full.to_string_lossy();
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_lowercase()
     }
 
     #[cfg(target_os = "macos")]

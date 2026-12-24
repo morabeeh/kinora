@@ -167,7 +167,9 @@ mod tests {
         let _ = apps_for(Path::new("no-extension"));
     }
 
+    // macOS `open -a` reports a missing app only after it started (asynchronously).
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn launching_an_unknown_app_fails_cleanly() {
         let err = launch("no-such-app.desktop", Path::new("/tmp/x.jpg"));
         assert!(err.is_err());

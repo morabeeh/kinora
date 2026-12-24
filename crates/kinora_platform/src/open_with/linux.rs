@@ -327,4 +327,36 @@ mod tests {
         .unwrap();
         assert!(program_exists(&entry));
     }
+
+    /// `cargo test -p kinora_platform --release open_with_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing, run by hand"]
+    fn open_with_timing() {
+        let root = temp_dir("timing");
+        for i in 0..400 {
+            let mime = if i % 10 == 0 {
+                "image/jpeg"
+            } else {
+                "text/plain"
+            };
+            write(
+                &root.join(format!("usr/applications/app{i}.desktop")),
+                &app_text(&format!("App {i}"), "sh %f", mime),
+            );
+        }
+        let dirs = XdgDirs {
+            data: vec![root.join("usr")],
+            config: vec![root.join("config")],
+            desktops: vec!["X-Cinnamon".into()],
+            languages: vec!["de_DE".into(), "de".into()],
+        };
+        let started = std::time::Instant::now();
+        let found = associations_for(&dirs, &["image/jpeg", "image/jpg"]);
+        println!(
+            "400 entries: {} apps in {:?}",
+            found.apps.len(),
+            started.elapsed()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

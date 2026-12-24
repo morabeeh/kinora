@@ -150,7 +150,15 @@ pub fn set_defaults_in(text: &str, id: &str, mimes: &[&str]) -> String {
 /// # Errors
 /// The registration could not be written.
 pub fn register() -> Result<(), ShellError> {
-    imp::register()
+    #[cfg(not(target_os = "macos"))]
+    {
+        imp::register()
+    }
+    // macOS registers through the app bundle's Info.plist (packaging).
+    #[cfg(target_os = "macos")]
+    {
+        Ok(())
+    }
 }
 
 /// "Set Kinora as default viewer…".
@@ -158,7 +166,7 @@ pub fn register() -> Result<(), ShellError> {
 /// # Errors
 /// The registration or the defaults could not be written, or no settings page opened.
 pub fn make_default() -> Result<DefaultOutcome, ShellError> {
-    imp::register()?;
+    register()?;
     imp::make_default()
 }
 
@@ -389,10 +397,6 @@ mod imp {
 mod imp {
     use super::DefaultOutcome;
     use crate::shell::ShellError;
-
-    pub(super) fn register() -> Result<(), ShellError> {
-        Ok(())
-    }
 
     pub(super) fn make_default() -> Result<DefaultOutcome, ShellError> {
         Err(ShellError::Unsupported)

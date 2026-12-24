@@ -114,13 +114,12 @@ fn debounce(
     }
 }
 
-#[cfg(test)]
+// macOS FSEvents batches on its own schedule; checked by hand there (v1.1).
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
 
-    // macOS FSEvents batches on its own schedule; checked by hand there (v1.1).
     #[test]
-    #[cfg(not(target_os = "macos"))]
     fn reports_created_renamed_and_removed_files_in_one_batch_each() {
         let dir = std::env::temp_dir().join(format!("kinora-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

@@ -542,31 +542,21 @@ export component AppWindow inherits Window {
             // Click outside closes the menu.
             clicked => { root.more-open = false; root.open-with-open = false; }
         }
-        if root.more-open: MoreMenu {
+        // One menu instance for both (Slint inlines every instance: binary size).
+        if root.menu-open: MoreMenu {
             as-panel: root.backend-b;
-            x: root.backend-b ? root.width - self.width : root.width - self.width - Theme.space-2;
-            y: Theme.bar-height + (root.backend-b ? 0px : Theme.space-1);
-            height: root.backend-b ? root.height - Theme.bar-height - root.transport-height : self.preferred-height;
-            entries: root.more-entries;
-            chosen(c) => {
-                root.more-open = false;
-                root.command(c);
-            }
-            close => { root.more-open = false; }
-        }
-        if root.open-with-open: MoreMenu {
-            as-panel: root.backend-b;
-            title: @tr("Open with");
+            title: root.open-with-open ? @tr("Open with") : @tr("More options");
             x: root.backend-b ? root.width - self.width : root.width - self.width - Theme.space-2;
             y: Theme.bar-height + (root.backend-b ? 0px : Theme.space-1);
             height: root.backend-b ? root.height - Theme.bar-height - root.transport-height
                 : min(self.preferred-height, root.height - Theme.bar-height - Theme.space-4);
-            entries: root.open-with-entries;
+            entries: root.open-with-open ? root.open-with-entries : root.more-entries;
             chosen(c) => {
+                root.more-open = false;
                 root.open-with-open = false;
                 root.command(c);
             }
-            close => { root.open-with-open = false; }
+            close => { root.more-open = false; root.open-with-open = false; }
         }
 
         // Delete confirmation (only when "Confirm before moving to Trash" is on).
