@@ -813,8 +813,8 @@ impl Viewer {
                     .unwrap_or_default();
                 if overwrite {
                     // The file changed under the same name: decode it again.
-                    let _ = self.cache.remove(&original);
-                    self.errors.remove(&original);
+                    // (`forget` also drops the filmstrip thumbnail and pre-save decodes.)
+                    self.forget(&original);
                     self.show_current();
                 } else if let Some(item) = kinora_platform::folder::item_for(&target) {
                     self.folder.insert(item);
