@@ -1,0 +1,86 @@
+name: Bug report
+description: Something doesn't work, crashes, or is slow.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check the [troubleshooting section of the user guide](https://github.com/morabeeh/kinora/blob/main/docs/user-guide.md#troubleshooting) first.
+        Tip: **Settings → About → Copy diagnostics** copies the version, renderer, Lite tier and video output in one go — paste it below.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder with …
+        2. Press …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux Mint 22
+        - Ubuntu / Debian (other)
+        - Other Linux
+        - Windows 11
+        - Windows 10
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: os-details
+    attributes:
+      label: OS details
+      description: Version, desktop (Cinnamon, GNOME, KDE…), X11 or Wayland, graphics (e.g. Intel UHD 620).
+  - type: input
+    id: version
+    attributes:
+      label: Kinora version
+      description: Settings → About.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: How did you install Kinora?
+      options:
+        - .deb package
+        - AppImage
+        - Flatpak
+        - Windows installer
+        - macOS .dmg
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (renderer and Lite tier)
+      description: Paste **Settings → About → Copy diagnostics**, or copy the Performance card text from **Settings → Performance** (tier, Lite mode, renderer, video output).
+      render: text
+  - type: input
+    id: file-type
+    attributes:
+      label: File type
+      description: If it's about one file, its format and size (e.g. "HEIC from a phone, 4032×3024, 2.1 MB" or "MKV, HEVC 4K"). Please don't attach private photos.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The end of the newest log file (`kinora.<date>.log`), especially lines with WARN or ERROR:
+        - Linux: `~/.local/share/kinora/logs/`
+        - Windows: `%LOCALAPPDATA%\Kinora\data\logs\`
+        - macOS: `~/Library/Application Support/Kinora/logs/`
+      render: text
