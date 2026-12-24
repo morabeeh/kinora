@@ -22,6 +22,18 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 16 | [Cargo features and `cfg`](16-cargo-features.md) | `#if`, conditional package references |
 | 17 | [Our own libmpv bindings](17-ffi.md) | hand-written P/Invoke, `SafeHandle`, `GCHandle` callbacks |
 | 18 | [`Rc` and drop order](18-rc-and-drop-order.md) | `IDisposable` and dispose order |
+| 19 | [Translations with `@tr` and `.po`](19-translations.md) | `.resx` resources |
+| 20 | [Slint models and globals](20-slint-models-and-globals.md) | `ObservableCollection<T>`, `App.xaml` resources |
+| 21 | [Why a closure can't be generic](21-closures-cannot-be-generic.md) | generic local functions |
+| 22 | [`#[cfg]` modules per OS](22-cfg-per-platform.md) | `#if WINDOWS` + partial classes |
+| 23 | [Windows COM from Rust](23-com-with-the-windows-crate.md) | the RCW |
+| 24 | [Work off the UI thread, then update the UI](24-background-work-ui-continuation.md) | `await Task.Run(...)` on the dispatcher |
+| 25 | [A newest-request-wins worker](25-latest-wins-worker.md) | `Channel.CreateBounded(1, DropOldest)` |
+| 26 | [Packaging with `cargo xtask`](26-xtask-packaging.md) | MSBuild targets / a `dotnet` tool |
+| 30 | [Scoped threads and a cancel flag](30-scoped-threads.md) | `Parallel.For`, `CancellationToken` |
+| 31 | [Drop guards and the atomic save](31-drop-guards-atomic-save.md) | `using` / `finally`, `File.Replace` |
+| 32 | [Parsing binary formats safely](32-byte-parsing.md) | `ReadOnlySpan<byte>` + `BinaryPrimitives` |
+| 33 | [`Copy` value types and snapshot undo](33-copy-snapshots-undo.md) | `readonly record struct` + `with` |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.
