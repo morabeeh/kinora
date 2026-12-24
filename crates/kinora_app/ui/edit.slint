@@ -112,6 +112,7 @@ component EditSliderControl inherits FocusScope {
 
 // Label, value and slider in one row.
 component SliderRow inherits VerticalLayout {
+    alignment: start;
     in property <string> label;
     in property <float> value;
     in property <float> range: 100;
@@ -268,6 +269,9 @@ export component EditView inherits Rectangle {
 
     // --- edit bar ---
     Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
         height: Theme.bar-height;
         background: Theme.bar-solid;
         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bar-border; }
@@ -341,6 +345,7 @@ export component EditView inherits Rectangle {
         VerticalLayout {
             padding: Theme.space-4;
             spacing: Theme.space-3;
+            alignment: start;
             ChoiceRow {
                 label: @tr("Edit tools");
                 choices: [{ label: @tr("Crop"), value: "0" }, { label: @tr("Adjust"), value: "1" }];
@@ -349,6 +354,7 @@ export component EditView inherits Rectangle {
             }
             if root.tab == 0: VerticalLayout {
                 spacing: Theme.space-3;
+                alignment: start;
                 Text { text: @tr("Aspect ratio"); color: Theme.text-dim; font-size: Theme.font-size-small; }
                 for row in root.aspect-rows: ChoiceRow {
                     label: @tr("Aspect ratio");
@@ -379,6 +385,7 @@ export component EditView inherits Rectangle {
             }
             if root.tab == 1: VerticalLayout {
                 spacing: Theme.space-3;
+                alignment: start;
                 for s in root.sliders: SliderRow {
                     label: s.label;
                     value: s.value;
@@ -389,7 +396,6 @@ export component EditView inherits Rectangle {
                 }
                 Text { text: @tr("Double-click a slider to reset it. Hold \\ to compare with the original."); color: Theme.text-dim; font-size: Theme.font-size-small; wrap: word-wrap; }
             }
-            Rectangle { vertical-stretch: 1; }
         }
     }
 }

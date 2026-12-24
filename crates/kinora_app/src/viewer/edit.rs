@@ -153,7 +153,6 @@ fn preview_loop(shared: &(Mutex<PreviewSlot>, Condvar), session: u64, threads: u
 }
 
 /// One edit session (from Edit until back in the viewer).
-#[derive(Debug)]
 pub struct EditSession {
     id: u64,
     path: PathBuf,
@@ -179,6 +178,19 @@ pub struct EditSession {
     frames: (u32, f64),
     /// Close Kinora once the running save finishes (window closed with unsaved edits).
     pub(super) quit_after_save: bool,
+    /// The slider rows, updated in place: replacing the model would recreate the rows
+    /// under the pointer and end the drag (and drop keyboard focus).
+    sliders: std::rc::Rc<slint::VecModel<EditSlider>>,
+}
+
+impl std::fmt::Debug for EditSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditSession")
+            .field("id", &self.id)
+            .field("path", &self.path)
+            .field("state", &self.stack.current())
+            .finish_non_exhaustive()
+    }
 }
 
 static NEXT_SESSION: AtomicU32 = AtomicU32::new(1);
@@ -277,7 +289,18 @@ impl Viewer {
             save_progress: 0.0,
             frames: (0, 0.0),
             quit_after_save: false,
+            sliders: std::rc::Rc::new(slint::VecModel::from(
+                Adjustment::ALL
+                    .iter()
+                    .map(|a| EditSlider {
+                        key: format!("{a:?}").into(),
+                        label: tr(a.label()).into(),
+                        value: 0.0,
+                    })
+                    .collect::<Vec<_>>(),
+            )),
         });
+        ui.invoke_focus_canvas();
         ui.set_editing(true);
         self.push_edit();
         tracing::info!(path = %path.display(), "edit mode");
@@ -364,14 +387,15 @@ impl Viewer {
             state.straighten,
             state.crop,
         );
-        let sliders: Vec<EditSlider> = Adjustment::ALL
-            .iter()
-            .map(|a| EditSlider {
-                key: format!("{a:?}").into(),
-                label: tr(a.label()).into(),
-                value: state.adjust.get(*a),
-            })
-            .collect();
+        for (row, which) in Adjustment::ALL.iter().enumerate() {
+            let value = state.adjust.get(*which);
+            if let Some(mut slider) = slint::Model::row_data(&*edit.sliders, row)
+                && (slider.value - value).abs() > f32::EPSILON
+            {
+                slider.value = value;
+                slint::Model::set_row_data(&*edit.sliders, row, slider);
+            }
+        }
         let can_overwrite = edit.source.as_ref().is_none_or(|s| s.can_overwrite());
         let note = match &edit.source {
             Some(s) if !s.can_overwrite() && s.is_animated() => {
@@ -401,7 +425,7 @@ impl Viewer {
             crop_h: f(state.crop.height),
             crop_dragging: edit.drag.is_some(),
             size_label: format!("{} × {} px", px.width, px.height).into(),
-            sliders: slint::ModelRc::new(slint::VecModel::from(sliders)),
+            sliders: slint::ModelRc::from(std::rc::Rc::clone(&edit.sliders)),
         });
     }
 
