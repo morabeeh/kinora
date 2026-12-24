@@ -1,6 +1,6 @@
 # Phase 7 manual checklist — packaging & distribution
 
-🤖 = checked automatically in CI on GitHub's throw-away machines (see the run linked in `docs/perf.md` Phase 7): Ubuntu 24.04 (= Mint 22's base) installs the `.deb`; Windows Server installs and uninstalls the `.exe` silently; macOS builds and starts `Kinora.app`. ☁️ = checked in the cloud container. Everything else needs your PCs. Download the packages from the CI run's **Artifacts** (`packages-ubuntu-24.04`, `packages-windows-latest`, `packages-macos-latest`).
+🤖 = checked automatically in CI on GitHub's throw-away machines (see the run linked in `docs/perf.md` Phase 7): Ubuntu 24.04 (= Mint 22's base) installs the `.deb`; Windows Server installs and uninstalls the `.exe` silently; macOS builds and starts `Kinora.app`. ☁️ = checked in the cloud container. Everything else needs your PCs. Download the packages from the CI run's **Artifacts** (`packages-ubuntu-24.04` — `.deb` and `.AppImage` —, `packages-windows-latest`, `packages-macos-latest`, `packages-flatpak`).
 
 Brief §12 "done when": *a fresh Mint VM installs the `.deb`, Kinora appears in "Open With" in Nemo, and opens everything in `test_data/`; same on a fresh Windows VM with the installer.*
 
@@ -29,5 +29,24 @@ Brief §12 "done when": *a fresh Mint VM installs the `.deb`, Kinora appears in 
 - [ ] 🤖 `Kinora.app` is built and its binary starts and renders a photo on the CI Mac.
 - [ ] Opening the unsigned `.dmg` on a Mac: right-click → Open the first time (Gatekeeper). Needs `brew install mpv libheif` for now (not bundled yet).
 
-## Packages not built yet
-- [ ] AppImage, Flatpak (manifest only), code signing, notarization — see `packaging/README.md` "Not done yet".
+## AppImage (Phase 8) — Mint 22 PC (or a fresh VM)
+- [ ] 🤖☁️ Built from the same release binary as the `.deb`; libmpv, libheif, libde265 and the HEVC plugin are separate `.so` files in the bundle, found through `RUNPATH`; licences and `BUNDLED_LIBRARIES.txt` included (`test-appimage.sh`).
+- [ ] 🤖☁️ Runs through FUSE and with `--appimage-extract-and-run`; `--bench-startup` renders JPEG XL and HEIC; the headless smoke test opens every test image.
+- [ ] 🤖☁️ On a fresh Ubuntu 24.04 without libmpv, libheif, libde265 or FFmpeg installed (only an X server and desktop base libraries): JPEG XL, HEIC and AVIF open and a video plays (`test-appimage.sh --clean`; ☁️ in a chroot of ubuntu-base 24.04.5, 🤖 in a `ubuntu:24.04` container).
+- [ ] 🤖☁️ Apps started through Open with, Show in folder and Set as wallpaper don't inherit `APPDIR`, `APPIMAGE`, `LIBHEIF_PLUGIN_PATH` or bundle paths; `PATH`/`XDG_DATA_DIRS` are the originals (fake apps that dump their environment).
+- [ ] Download `Kinora-0.1.0-x86_64.AppImage`, right-click → Properties → Permissions → "Allow executing file as program" (or `chmod +x`), double-click: Kinora starts (no "FUSE" error: Mint 22 ships `libfuse2t64`).
+- [ ] Open a JPEG, HEIC, AVIF and a video (sound plays, seeking works) from the AppImage.
+- [ ] **Open with → GIMP** (or any other installed app) from the AppImage: GIMP starts normally (doesn't crash or complain about libraries). Same for **Show in folder** (Nemo opens and selects the file).
+- [ ] Settings → "Set Kinora as default viewer…": double-clicking a JPEG in Nemo starts the AppImage (`~/.local/share/applications/io.github.morabeeh.Kinora.desktop` has `Exec=<path to the .AppImage> %F`). If you move the AppImage, use the button again.
+- [ ] A 1080p video plays as smoothly and with about the same CPU use (System Monitor) as from the `.deb` (the bundled libva uses the system's Intel driver).
+- [ ] Start-up time from the AppImage is close to the `.deb`'s (`--bench-startup`; the first start after boot unpacks nothing but mounts the image, a few tens of ms).
+
+## Flatpak (Phase 8)
+- [ ] 🤖 CI builds `kinora.flatpak` with flatpak-builder (Freedesktop 25.08 runtime, libmpv and libheif built from pinned sources, crates vendored offline), installs it and renders JPEG XL and HEIC under Xvfb.
+- [ ] On Mint 22: `flatpak install --user ./kinora.flatpak` (Mint has Flathub set up; it pulls the runtime), then start Kinora from the menu.
+- [ ] Open photos anywhere in your home folder and on a USB stick (`--filesystem=host`), play a video with sound, delete to Trash and Undo, rename, Save a copy.
+- [ ] Open with lists your installed apps and starts them; Show in folder opens Nemo.
+- [ ] Flathub submission: owner's decision (see `packaging/README.md` "Not done yet").
+
+## Not done yet
+- [ ] Flathub submission, code signing, notarization — see `packaging/README.md` "Not done yet".

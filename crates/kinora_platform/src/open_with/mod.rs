@@ -9,6 +9,8 @@
 //!
 //! Every function here may touch the disk or the shell: call them off the UI thread.
 
+#[cfg(not(windows))]
+mod child_env;
 pub mod desktop_entry;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub mod linux;
@@ -135,11 +137,21 @@ pub(crate) fn windows_com() -> win::Com {
     win::Com::init()
 }
 
+/// Gives `command` the environment the desktop gave us: when Kinora runs from an
+/// `AppImage`, the bundle's library and plugin paths must not reach other programs
+/// ([`child_env`]). No change otherwise. Use it for every program Kinora starts.
+#[cfg(not(windows))]
+pub(crate) fn clean_child_env(command: &mut std::process::Command) {
+    child_env::clean(command);
+}
+
 /// Starts a program without a console and without waiting for it; a helper thread reaps
-/// it when it exits (so no zombie processes are left on Unix).
+/// it when it exits (so no zombie processes are left on Unix). The program gets the
+/// original desktop environment, not the `AppImage`'s ([`clean_child_env`]).
 #[cfg(not(windows))]
 pub(crate) fn spawn_detached(mut command: std::process::Command) -> Result<(), OpenWithError> {
     use std::process::Stdio;
+    clean_child_env(&mut command);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
