@@ -12,8 +12,12 @@ pub type Guard = Option<tracing_appender::non_blocking::WorkerGuard>;
 /// Initialises logging. A missing/unwritable log folder only disables the file log.
 pub fn init() -> anyhow::Result<Guard> {
     let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // Colours only on a terminal: redirected to a file or a pipe they came out as raw
+    // escape codes (QA ORCH-3).
+    let colour = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let stderr = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
+        .with_ansi(colour)
         .with_target(false)
         .with_filter(filter());
     let (file_layer, guard) = match file_appender() {
