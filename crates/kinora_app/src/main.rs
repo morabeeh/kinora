@@ -75,6 +75,8 @@ fn parse_args() -> Args {
 
 fn main() -> anyhow::Result<()> {
     let started = Instant::now();
+    // Before any thread exists (it sets environment variables libmpv's dependencies read).
+    kinora_video::prepare_environment();
     let _log_guard = logging::init()?;
     let args = parse_args();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Kinora");
