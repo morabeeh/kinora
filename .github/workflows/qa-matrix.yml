@@ -1,0 +1,221 @@
+name: QA matrix
+
+# QA red-team matrix (docs/qa/REPORT.md): builds, tests and smoke-tests Kinora on several
+# Windows and macOS runner images, every mode twice. Manual only, so the normal CI
+# (ci.yml) is unchanged. Runners are runners: none of this is real hardware.
+# GitHub only offers workflow_dispatch for workflows on the default branch (main), so on
+# the QA branch a run is started by editing .github/qa-matrix-run.txt (nothing else does).
+on:
+  push:
+    branches: [claude/qa-hardening]
+    paths: [.github/qa-matrix-run.txt]
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "How many times each smoke case runs"
+        default: "2"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  qa:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # An image GitHub has retired (or no runner) must not hide the others' results.
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, experimental: false }
+          - { os: windows-2025, experimental: false }
+          - { os: macos-14, experimental: false }        # arm64
+          - { os: macos-15, experimental: false }        # arm64
+          - { os: macos-15-intel, experimental: true }   # x86_64
+          - { os: macos-13, experimental: true }         # x86_64, being retired by GitHub
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install libheif nasm pkgconf mpv
+
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+
+      - name: Cache vcpkg libheif
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-libheif-x64-${{ matrix.os }}-v2
+
+      - name: Install libheif (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          C:\vcpkg\vcpkg.exe install "libheif[core,libde265]:x64-windows" --disable-metrics
+          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+          echo "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
+          echo "C:\vcpkg\installed\x64-windows\bin" >> $env:GITHUB_PATH
+
+      # Same pinned libmpv as ci.yml (tag + SHA-256); keep the two in step.
+      - name: Install libmpv (Windows)
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "$env:RUNNER_TEMP\mpv"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $tag = "20261210"
+          $name = "mpv-dev-x86_64-20261210-git-afd386480c.7z"
+          $sha = "9F7CB0C52E4E1297AA5AB2E33FE59273B81646A8D93B9361042D8D4C875D3AF5"
+          gh release download $tag -R shinchiro/mpv-winbuild-cmake -p $name -D $dir
+          $archive = Get-Item "$dir\$name"
+          $actual = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash
+          if ($actual -ne $sha) { throw "libmpv checksum mismatch: expected $sha, got $actual" }
+          7z x $archive.FullName "-o$dir" -y | Out-Null
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $tools = Get-ChildItem "$vs\VC\Tools\MSVC" | Sort-Object Name | Select-Object -Last 1
+          $bin = "$($tools.FullName)\bin\Hostx64\x64"
+          Push-Location $dir
+          $exports = & "$bin\dumpbin.exe" /exports libmpv-2.dll | Select-String '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(mpv_\w+)' | % { $_.Matches[0].Groups[1].Value }
+          Set-Content mpv.def -Encoding ascii -Value (@('LIBRARY libmpv-2.dll','EXPORTS') + $exports)
+          & "$bin\lib.exe" /nologo /def:mpv.def /out:mpv.lib /machine:x64
+          Pop-Location
+          echo "KINORA_MPV_DIR=$dir" >> $env:GITHUB_ENV
+          echo "$dir" >> $env:GITHUB_PATH
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: qa-${{ matrix.os }}
+
+      - name: Machine
+        shell: bash
+        run: |
+          uname -a || true
+          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; fi
+          if [ "$RUNNER_OS" = Windows ]; then powershell -c "Get-CimInstance Win32_OperatingSystem | Select Caption,Version; Get-CimInstance Win32_VideoController | Select Name"; fi
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Twice: a flaky test shows up as a difference between the two runs.
+      - name: Test (twice)
+        shell: bash
+        run: |
+          cargo test --workspace --locked
+          cargo test --workspace --locked
+
+      - name: Build (release, the shipped app only)
+        run: cargo build --release --locked -p kinora_app
+
+      - name: Release binary size
+        shell: bash
+        run: ls -l target/release/kinora target/release/kinora.exe 2>/dev/null || true
+
+      - name: Smoke matrix (renderers, Lite, scale factors, file names, hostile files, video backends)
+        shell: bash
+        run: bash xtask/scripts/qa-desktop-smoke.sh target/release/kinora test_data qa-smoke "${{ inputs.rounds || '2' }}"
+
+      - name: Installer install / run / uninstall, twice (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | ? name -eq kinora_app | % version
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\licenses", target\packages | Out-Null
+          Copy-Item target\release\kinora.exe $stage
+          Copy-Item "$env:KINORA_MPV_DIR\libmpv-2.dll" $stage
+          Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll $stage
+          Copy-Item LICENSE "$stage\LICENSE.txt"
+          # The licence notices need cargo-about; a placeholder is enough for this test.
+          Set-Content "$stage\THIRD_PARTY_NOTICES.md" "QA matrix build: notices not generated"
+          Copy-Item packaging\windows\THIRD_PARTY_LIBRARIES.txt "$stage\licenses\"
+          foreach ($p in "libheif", "libde265") { Copy-Item "C:\vcpkg\installed\x64-windows\share\$p\copyright" "$stage\licenses\$p.txt" }
+          $out = "$PWD\target\packages\kinora-$version-setup.exe"
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress | Out-Null }
+          if (-not (Test-Path $makensis)) { throw "NSIS not found at $makensis" }
+          Push-Location packaging\windows
+          & $makensis /V2 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" kinora.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          Pop-Location
+          $env:PATH = ($env:PATH -split ';' | ? { $_ -notmatch 'vcpkg|mpv' }) -join ';'
+          $dir = "$env:ProgramFiles\Kinora"
+          for ($round = 1; $round -le 2; $round++) {
+            Start-Process $out -ArgumentList "/S" -Wait
+            foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "round $round : missing $f" } }
+            if ((Get-ItemProperty HKLM:\Software\RegisteredApplications).Kinora -ne "Software\Kinora\Capabilities") { throw "round $round : not registered" }
+            foreach ($file in "images\photo.jxl", "images\photo.heic", "images\photo.avif") {
+              foreach ($r in @(), @("--renderer=software")) {
+                $cfg = "$env:RUNNER_TEMP\kinora-inst-$round-$([guid]::NewGuid())"
+                $env:KINORA_CONFIG_DIR = $cfg
+                $argList = @("--bench-startup", "--new-window") + $r + @("$PWD\test_data\$file")
+                $p = Start-Process "$dir\kinora.exe" -ArgumentList $argList -PassThru
+                if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "round $round : installed kinora did not finish with $file $r" }
+                if ($p.ExitCode -ne 0) { throw "round $round : installed kinora failed on $file $r ($($p.ExitCode))" }
+                $log = Get-Content "$cfg\logs\kinora*.log" -Raw -ErrorAction SilentlyContinue
+                if ($log -notmatch "BENCH first pixel") { throw "round $round : no first pixel for $file $r" }
+                if ($log -match "panic") { throw "round $round : panic with $file $r" }
+              }
+            }
+            # Video through the installed app (backend B, the Windows default): must keep running.
+            $env:KINORA_CONFIG_DIR = "$env:RUNNER_TEMP\kinora-vid-$round"
+            $p = Start-Process "$dir\kinora.exe" -ArgumentList "--new-window", "$PWD\test_data\videos\clip.mp4" -PassThru
+            Start-Sleep 10
+            if ($p.HasExited) { throw "round $round : installed kinora exited while playing clip.mp4 ($($p.ExitCode))" }
+            $p.Kill()
+            Write-Host "PASS round $round : installed app opens JXL/HEIC/AVIF (Skia + software) and plays MP4"
+            Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
+            for ($i = 0; $i -lt 30 -and (Test-Path "$dir\kinora.exe"); $i++) { Start-Sleep 1 }
+            if (Test-Path "$dir\kinora.exe") { throw "round $round : uninstall left kinora.exe" }
+            if (Test-Path "$dir") { Write-Host "::warning::round $round : uninstall left the folder $dir"; Get-ChildItem -Recurse $dir | Format-Table FullName }
+            if ($null -ne (Get-ItemProperty HKLM:\Software\RegisteredApplications -ErrorAction SilentlyContinue).Kinora) { throw "round $round : uninstall left the registration" }
+            if (Test-Path "HKLM:\Software\Kinora") { throw "round $round : uninstall left HKLM\Software\Kinora" }
+            if ($null -ne (Get-ItemProperty "HKLM:\Software\Classes\.jpg\OpenWithProgids" -ErrorAction SilentlyContinue)."Kinora.Media") { throw "round $round : uninstall left the .jpg Open With entry" }
+            Write-Host "PASS round $round : uninstalled cleanly"
+          }
+
+      - name: App bundle start-up, twice (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cargo xtask macos-app
+          for round in 1 2; do
+            for args in "" "--renderer=software" "--lite"; do
+              cfg="$RUNNER_TEMP/kinora-app-$round-$RANDOM"
+              KINORA_CONFIG_DIR="$cfg" target/packages/Kinora.app/Contents/MacOS/kinora --bench-startup --new-window $args test_data/images/photo.heic > app.log 2>&1 &
+              pid=$!
+              for _ in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+              if kill -0 $pid 2>/dev/null; then kill $pid; cat app.log; echo "round $round $args: the bundled app did not quit"; exit 1; fi
+              wait $pid || { cat app.log; exit 1; }
+              if grep -qi panic app.log "$cfg"/logs/*.log; then cat app.log; echo "panic"; exit 1; fi
+              echo "PASS round $round: Kinora.app $args renders photo.heic"
+            done
+          done
+
+      - name: Upload smoke results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-smoke-${{ matrix.os }}
+          path: |
+            qa-smoke/summary.md
+            qa-smoke/cfg/**/logs/*.log
+          if-no-files-found: ignore
