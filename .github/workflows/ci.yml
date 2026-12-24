@@ -203,6 +203,34 @@ jobs:
           KINORA_APPIMAGE_FUSE=1 bash xtask/scripts/test-appimage.sh target/packages/Kinora-*-x86_64.AppImage test_data smoke/appimage
           docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 bash xtask/scripts/test-appimage.sh --clean target/packages/Kinora-*-x86_64.AppImage test_data
 
+      # libmpv-2.dll imports vulkan-1.dll, which only GPU drivers install: ship the Khronos
+      # Vulkan loader (Apache-2.0) next to it, built here from a pinned release. Without a
+      # Vulkan driver mpv's Vulkan output just fails and it uses Direct3D 11 / OpenGL.
+      - name: Build the Vulkan loader (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          # Pinned (Phase 8). To update, change the tag and both commits together.
+          $tag = "v1.4.372"
+          $commits = @{ headers = "b32b336a4e540ca06c830c48deee337b6f5bca20"; loader = "624db06fcf3e47160a13aa9651601dc0f147c0dd" }
+          $vk = "$env:RUNNER_TEMP\vulkan"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Headers.git "$vk\headers"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Loader.git "$vk\loader"
+          foreach ($name in $commits.Keys) {
+            $head = git -C "$vk\$name" rev-parse HEAD
+            if ($head -ne $commits[$name]) { throw "Vulkan-$name $tag is at $head, expected $($commits[$name])" }
+          }
+          cmake -S "$vk\headers" -B "$vk\headers-build" -DCMAKE_INSTALL_PREFIX="$vk\prefix"
+          cmake --install "$vk\headers-build"
+          cmake -S "$vk\loader" -B "$vk\loader-build" -A x64 -DCMAKE_PREFIX_PATH="$vk\prefix" -DBUILD_TESTS=OFF
+          cmake --build "$vk\loader-build" --config Release --parallel
+          $dll = Get-ChildItem "$vk\loader-build" -Recurse -Filter vulkan-1.dll | Select-Object -First 1
+          if (-not $dll) { throw "vulkan-1.dll was not built" }
+          Get-Item $dll.FullName | Format-List Name, Length, VersionInfo
+          echo "KINORA_VULKAN_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
+          echo "KINORA_VULKAN_LICENSE=$vk\loader\LICENSE.txt" >> $env:GITHUB_ENV
+
       - name: Package and install-test the installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -213,6 +241,16 @@ jobs:
           Copy-Item target\release\kinora.exe $stage
           Copy-Item "$env:KINORA_MPV_DIR\libmpv-2.dll" $stage
           Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll $stage
+          # Phase 8: the Vulkan loader libmpv imports, and the Visual C++ runtime that
+          # kinora.exe and the vcpkg DLLs import (app-local, as Microsoft allows), so a fresh
+          # PC needs nothing else.
+          Copy-Item $env:KINORA_VULKAN_DLL $stage
+          Copy-Item $env:KINORA_VULKAN_LICENSE "$stage\licenses\vulkan-loader.txt"
+          $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vsRoot\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "Visual C++ runtime (VC\Redist) not found" }
+          Write-Host "VC++ runtime: $($crt.FullName)"
+          Copy-Item "$($crt.FullName)\*.dll" $stage
           Copy-Item LICENSE "$stage\LICENSE.txt"
           Copy-Item THIRD_PARTY_NOTICES.md $stage
           Copy-Item packaging\windows\THIRD_PARTY_LIBRARIES.txt "$stage\licenses\"
@@ -230,7 +268,7 @@ jobs:
           # Silent install, then check files, Start menu and registration (no default taken).
           Start-Process $out -ArgumentList "/S" -Wait
           $dir = "$env:ProgramFiles\Kinora"
-          foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "missing $f" } }
+          foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "vulkan-1.dll", "vcruntime140.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "missing $f" } }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Kinora.lnk")) { throw "no Start menu entry" }
           if ((Get-ItemProperty HKLM:\Software\RegisteredApplications).Kinora -ne "Software\Kinora\Capabilities") { throw "not registered" }
           if ($null -eq (Get-ItemProperty "HKLM:\Software\Classes\.jpg\OpenWithProgids")."Kinora.Media") { throw ".jpg Open With entry missing" }
@@ -244,6 +282,9 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "installed kinora failed on $file ($($p.ExitCode))" }
           }
           Write-Host "PASS: the installed app opens photo.jxl and photo.heic"
+          # Phase 8: imports check, photos, a video, and (where Windows has no Vulkan loader)
+          # starting without the bundled one.
+          & packaging\windows\test-installed.ps1 -InstallDir $dir -TestData "$PWD\test_data"
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path "$dir\kinora.exe"); $i++) { Start-Sleep 1 }
           if (Test-Path "$dir\kinora.exe") { throw "uninstall left kinora.exe" }
@@ -282,6 +323,34 @@ jobs:
           name: smoke-screenshots
           path: smoke
           if-no-files-found: ignore
+
+  # Phase 8: the installer on Windows Server 2022, which (like PCs without a Vulkan
+  # driver: Basic Display Adapter, VMs, older iGPUs) has no vulkan-1.dll. Installs the
+  # setup.exe built above and runs packaging/windows/test-installed.ps1: imports check,
+  # photos, a video with the bundled loader, and photos + a clean video error without it.
+  # `always()`: run even when another matrix job (e.g. macOS waiting for a runner) did not
+  # finish; it needs only the Windows installer artifact.
+  windows-2022-install:
+    name: Installer on Windows Server 2022 (no Vulkan driver)
+    needs: build-test
+    if: always()
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: packages-windows-latest
+          path: pkg
+      - name: Install, test and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem pkg\*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $dir = "$env:ProgramFiles\Kinora"
+          if (-not (Test-Path "$dir\kinora.exe")) { throw "not installed" }
+          & packaging\windows\test-installed.ps1 -InstallDir $dir -TestData "$PWD\test_data"
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
 
   # Phase 8: the Flatpak, built for real with flatpak-builder from packaging/flatpak/.
   # Runtime, SDK and Rust come from Flathub; libmpv and libheif are built from pinned git
