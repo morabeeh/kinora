@@ -18,11 +18,14 @@ Brief §12 "done when": *a fresh Mint VM installs the `.deb`, Kinora appears in 
 ## Windows 11 (fresh VM, then your PC)
 - [ ] 🤖 `kinora-0.1.0-setup.exe /S` installs to `C:\Program Files\Kinora` with `kinora.exe`, `libmpv-2.dll`, `heif.dll` and the licences; a Start-menu entry; Kinora registered for its file types.
 - [ ] 🤖 The installed app opens JPEG XL and HEIC **without** the build machine's DLL folders on `PATH` (the DLLs are really bundled).
+- [ ] 🤖 Every DLL the shipped files import is in `C:\Program Files\Kinora` or part of Windows (the Visual C++ runtime and the Vulkan loader are shipped); photos and a video work after installing on Windows Server 2025 and on Windows Server 2022, which has no Vulkan driver (`packaging/windows/test-installed.ps1`).
+- [ ] 🤖 With the bundled `vulkan-1.dll` removed on a PC without a Vulkan driver, Kinora still starts and shows photos; a video shows the "video isn't available" card instead of a crash.
 - [ ] 🤖 `uninstall.exe /S` removes the files and the registration.
 - [ ] Run the installer by double-click: licence page, folder page, install; SmartScreen warns because the installer is **unsigned** (expected; see `packaging/README.md`).
 - [ ] Right-click a photo in Explorer → **Open with**: Kinora is listed (with its icon); it is not the default.
 - [ ] Settings → Apps → Default apps → Kinora lets you pick it for `.jpg`, `.png`, `.mp4` …; "Set Kinora as default viewer…" in Kinora's Settings opens that page.
 - [ ] Videos play (libmpv from the installer) and HEIC photos open on a PC without any developer tools.
+- [ ] In a VM without GPU drivers (Microsoft Basic Display Adapter) or over Remote Desktop: Kinora starts, photos open, a video plays (CPU decoding).
 - [ ] Apps → Installed apps lists Kinora 0.1.0 and uninstalls it.
 
 ## macOS (v1.1, compile/start only)
