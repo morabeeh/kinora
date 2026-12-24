@@ -13,7 +13,7 @@ Read this first, then `CLAUDE.md` (binding), `PROJECT_BRIEF.md` §11–12 (Phase
 | 8 hardening & 1.0 | **next, after the owner's go** |
 
 ## 2. Open owner decisions (collected)
-1. **Binary size.** Linux 33.44 MB vs 32 MB; Windows (Skia) ≈ 40 MB vs 40 MB (exact number in `docs/perf.md` Phase 7). Options: drop FemtoVG on Linux after the Mint test (−1 to −2 MB), raise the budgets (Linux 35 MB, Skia 42 MB), or software renderer as the Windows default (−10 MB, Phase 1 found it smooth there).
+1. ~~Binary size~~ **decided (owner, 2026-12-24): budgets raised to 35 MB (Linux) and 42 MB (Skia builds).** Now: Linux 34.42 MB as packaged (33.44 MB app-only), Windows 41.34 MB, macOS 29.43 MB, so about 0.6 MB is left on both Linux and Windows. Phase 8 should still find why a `--workspace` build is ~1 MB larger than `-p kinora_app` (`docs/perf.md` Phase 7).
 2. **GPL/LGPL source for bundled DLLs** (Windows installer ships libmpv, libheif, libde265): attach the exact source archives to each GitHub release (proposed), or provide a written offer. Nothing is published yet, so nothing is due yet.
 3. **Code signing** (Windows OV/EV certificate, ~200–500 €/year) and **notarization** (Apple, 99 $/year): optional; without them SmartScreen/Gatekeeper warn.
 4. **The pinned libmpv build** (`20261210`) can disappear from shinchiro's releases: mirror it as an asset of our own release (needs the owner, it is an outward action).

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Owner decision (2026-12-24)
+- Binary budgets raised to **35 MB (Linux)** and **42 MB (Skia builds: Windows, macOS)**, after Phases 5–7 went over 32 / 40 MB. Current sizes: Linux 34.42 MB (`.deb` build), Windows 41.34 MB, macOS 29.43 MB.
+
 ### Phase 7 — packaging & distribution (packages built and install-tested in CI on Linux and Windows, built and started on macOS; owner check pending)
 - **App icon**: Kinora's own artwork (`packaging/icons/kinora.svg`: photo frame, sun, hills, play badge), rendered by `cargo xtask icons` to hicolor PNGs (16–512) + SVG, `.ico`, `.icns`, and the window icon.
 - **Linux `.deb`** (`cargo xtask deb`): binary, `.desktop` entry (identical to the app's own registration, unit-tested), AppStream metainfo, icons, copyright and third-party notices; `Depends` on libmpv2, libheif1 + the libde265 plugin and the dlopen'ed X11/Wayland/GL libraries, `libc6 (>= 2.39)` read from the binary.
@@ -29,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Docs: Phase 6 in `docs/perf.md`, `docs/manual-tests/phase6.md`, learning note 25, UI_SPEC §12 notes.
 
 #### Known issues
-- Linux release binary **33.44 MB** vs 32 MB (owner decision open since Phase 5).
+- Linux release binary **33.44 MB** vs 32 MB (resolved: the owner raised the budget to 35 MB).
 - No GPU preview: the CPU proxy is used everywhere (allowed by the brief); straighten at 1920×1080 renders in ~28 ms on 4 cores.
 - "Save" is a separate button rather than the `Save ▾` menu of the spec; Lite uses the same dimmed crop overlay as Normal.
 
