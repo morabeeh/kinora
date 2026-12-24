@@ -45,6 +45,8 @@ BrandingText "${APP} ${VERSION}"
 
 Section "Install"
   SetRegView 64
+  ; Per-machine install: the Start-menu entry goes to All Users, not the installer's user.
+  SetShellVarContext all
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -75,6 +77,7 @@ SectionEnd
 
 Section "Uninstall"
   SetRegView 64
+  SetShellVarContext all
   !insertmacro UnassocAll
   DeleteRegKey HKLM "Software\Classes\${PROGID}"
   DeleteRegKey HKLM "Software\Classes\Applications\kinora.exe"
