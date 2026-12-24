@@ -178,6 +178,12 @@ pub fn step_speed(current: f64, up: bool) -> f64 {
 /// `1.5×`-style label.
 #[must_use]
 pub fn speed_label(speed: f64) -> String {
+    // mpv only reports sane speeds, but never show "NaN×" or "inf×".
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
     let text = format!("{speed:.2}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     format!("{text}×")
@@ -304,5 +310,9 @@ mod tests {
         assert_eq!(speed_label(1.0), "1×");
         assert_eq!(speed_label(0.25), "0.25×");
         assert_eq!(speed_label(1.5), "1.5×");
+        assert_eq!(speed_label(f64::NAN), "1×");
+        assert_eq!(speed_label(f64::INFINITY), "1×");
+        assert_eq!(clock(f64::MAX), clock(1e12));
+        assert_eq!(clock(f64::INFINITY), "0:00");
     }
 }
