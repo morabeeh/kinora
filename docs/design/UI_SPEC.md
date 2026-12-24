@@ -1,6 +1,6 @@
 # Kinora UI specification (Phase 4, step 1)
 
-Status: **not reviewed by the owner yet.** On 2026-12-23 the owner asked to proceed without waiting for their approval, so the recommendations **R** in §0 (D1–D16) were adopted as defaults and implemented in Phase 4. Each one can still be changed after the owner's review. D17 (Windows default renderer) stays open until the owner's Windows check. Where the build differs from the first draft, §12 says how and why.
+Status: **not reviewed by the owner yet.** On 2026-12-23 the owner asked to proceed without waiting for their approval, so the recommendations **R** in §0 (D1–D16) were adopted as defaults and implemented in Phase 4. Each one can still be changed after the owner's review. D17 (Windows default renderer) was decided by the owner on 2026-12-24: Skia, with automatic fallback to the software renderer. Where the build differs from the first draft, §12 says how and why.
 
 Sources: `PROJECT_BRIEF.md` §5 (features), §6 (visual and UX design), §7.6 (Lite mode), §10 (budgets); `docs/HANDOFF-phase4.md` §3 (facts learned in Phases 2 and 3); ADR 0002 (video backends A/B/C) and ADR 0004 (renderer fallback and Lite mode).
 
@@ -32,7 +32,7 @@ Each has a recommendation (**R**). Answer "approve all" or list the numbers you 
 | D14 | Translations | **R: Slint "bundled translations"**: `.po` files under `crates/kinora_app/translations/`, compiled into the binary by `slint-build` (`with_bundled_translations`), language picked from the OS locale at start (`slint::select_bundled_translation`). No gettext runtime on Windows. English only in v1, plumbing complete. | Runtime gettext (`.mo` files next to the binary; needs libintl on Windows). |
 | D15 | Reduce motion | **R: animations follow the OS** where Kinora can read it (GNOME/Cinnamon `org.gnome.desktop.interface enable-animations`, Windows `SPI_GETCLIENTAREAANIMATION`), plus a setting "Animations: System / On / Off". Lite mode always means off. | Setting only, no OS detection. |
 | D16 | Settings page form | **R: full-window page** (replaces the viewer, like Windows Photos), left navigation with 5 sections (§3.10). Esc or ← Back returns to the exact item. | A dialog window. |
-| D17 | Windows default renderer (still open from `phase2/image-viewer`) | **R: Skia (GPU), automatic fallback to software** as decided in Phase 1 (CLAUDE.md). The older Windows numbers (software ≈ 128 ms / 83 MB, Skia ≈ 350 ms / 300 MB first pixel / RSS) say software starts faster; the UI in this spec looks right in both. Owner to decide after the Windows check. | Software by default on Windows, Skia opt-in. |
+| D17 | Windows default renderer — **decided by the owner 2026-12-24: Skia** | **R: Skia (GPU), automatic fallback to software** as decided in Phase 1 (CLAUDE.md). The older Windows numbers (software ≈ 128 ms / 83 MB, Skia ≈ 350 ms / 300 MB first pixel / RSS) say software starts faster; the UI in this spec looks right in both. Owner to decide after the Windows check. | Software by default on Windows, Skia opt-in. |
 
 ---
 
