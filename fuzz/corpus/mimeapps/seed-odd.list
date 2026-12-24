@@ -1,0 +1,8 @@
+# comment
+[Default Applications]
+ image/jpeg = a\;b.desktop ; ;
+[Unknown]
+image/jpeg=x
+=empty-key
+[Added Associations]
+noequals

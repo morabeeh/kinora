@@ -5,7 +5,8 @@ target/
 
 # Fuzzing artifacts (cargo-fuzz)
 /fuzz/target/
-/fuzz/corpus/
+/fuzz/corpus/*/*
+!/fuzz/corpus/*/seed-*
 /fuzz/artifacts/
 
 # IDEs — keep only the shared VS Code extension recommendations

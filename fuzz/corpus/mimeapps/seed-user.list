@@ -1,0 +1,8 @@
+[Default Applications]
+image/jpeg=fuzz.desktop;eog.desktop;
+image/png=fuzz.desktop
+
+[Added Associations]
+image/jpeg=gimp.desktop;
+[Removed Associations]
+image/png=eog.desktop;fuzz.desktop;
