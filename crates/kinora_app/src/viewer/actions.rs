@@ -496,10 +496,8 @@ impl Viewer {
             return;
         }
         let to = from.with_file_name(new_name);
-        // Case-only renames on case-insensitive file systems are fine: same file.
-        let same_file =
-            to.to_string_lossy().to_lowercase() == from.to_string_lossy().to_lowercase();
-        if to.exists() && !same_file {
+        // Case-only renames on case-insensitive file systems are fine: `to` is the same file.
+        if to.exists() && !same_file(&from, &to) {
             self.toast(tr("A file with that name already exists"));
             return;
         }
@@ -876,6 +874,27 @@ impl Viewer {
     }
 }
 
+/// `a` and `b` name the same file (a case-only rename on a case-insensitive file system).
+///
+/// Comparing the lower-cased names (as before) was wrong on case-sensitive file systems
+/// (Linux): renaming `photo.jpg` to `Photo.jpg` next to a *different* `Photo.jpg`
+/// overwrote that photo without asking (QA APP-03). Unix compares device + inode; Windows
+/// keeps the name comparison (NTFS is case-insensitive unless a folder opts out).
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+}
+
 fn rename_error_text(err: NameError) -> String {
     match err {
         NameError::BadCharacter(c) => format!("{} {c}", tr("The name can't contain")),
@@ -954,6 +973,20 @@ mod tests {
             rename_error_text(NameError::Empty),
             "The name can't be empty."
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_differing_in_case_are_different_files_on_linux() {
+        let dir = std::env::temp_dir().join(format!("kinora-same-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lower, upper) = (dir.join("photo.jpg"), dir.join("Photo.jpg"));
+        std::fs::write(&lower, b"red").unwrap();
+        std::fs::write(&upper, b"blue").unwrap();
+        // ext4/tmpfs are case-sensitive: two files, the rename must be refused.
+        assert!(!same_file(&lower, &upper));
+        assert!(same_file(&lower, &lower));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
