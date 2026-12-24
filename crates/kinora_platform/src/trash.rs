@@ -307,12 +307,40 @@ mod imp {
 
     pub(super) fn trash(path: &Path) -> Result<Trashed, TrashError> {
         let path = std::path::absolute(path)?;
+        // Windows: note which Recycle Bin items already came from this path, so Undo can
+        // find exactly the new one (deletion times have only one-second resolution).
+        #[cfg(windows)]
+        let before: Vec<std::ffi::OsString> =
+            same_path_items(&path).into_iter().map(|i| i.id).collect();
         trash::delete(&path).map_err(|e| TrashError::Os(e.to_string()))?;
+        // Windows: the Recycle Bin item's ID (empty if it couldn't be found).
+        #[cfg(windows)]
+        let trashed = same_path_items(&path)
+            .into_iter()
+            .find(|i| !before.contains(&i.id))
+            .map(|i| PathBuf::from(i.id))
+            .unwrap_or_default();
+        #[cfg(not(windows))]
+        let trashed = PathBuf::new();
         Ok(Trashed {
             original: path,
-            trashed: PathBuf::new(),
+            trashed,
             info: PathBuf::new(),
         })
+    }
+
+    /// Recycle Bin items whose original location is `path`.
+    #[cfg(windows)]
+    fn same_path_items(path: &Path) -> Vec<trash::TrashItem> {
+        let wanted = location_key(path);
+        trash::os_limited::list()
+            .map(|items| {
+                items
+                    .into_iter()
+                    .filter(|i| location_key(&i.original_path()) == wanted)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     #[cfg(windows)]
@@ -322,13 +350,20 @@ mod imp {
             return Err(TrashError::Occupied);
         }
         let os = |e: trash::Error| TrashError::Os(e.to_string());
-        let wanted = location_key(&item.original);
-        let newest = os_limited::list()
-            .map_err(os)?
-            .into_iter()
-            .filter(|i| location_key(&i.original_path()) == wanted)
-            .max_by_key(|i| i.time_deleted)
+        let candidates = same_path_items(&item.original);
+        // The exact item noted when it was trashed; else the newest from that path.
+        let chosen = candidates
+            .iter()
+            .position(|i| !item.trashed.as_os_str().is_empty() && i.id == item.trashed.as_os_str())
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, i)| i.time_deleted)
+                    .map(|(n, _)| n)
+            })
             .ok_or(TrashError::Gone)?;
+        let newest = candidates.into_iter().nth(chosen).ok_or(TrashError::Gone)?;
         os_limited::restore_all([newest]).map_err(os)
     }
 
