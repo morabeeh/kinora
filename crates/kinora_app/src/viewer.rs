@@ -1366,7 +1366,10 @@ impl Viewer {
 
     fn push_settings_page(&self) {
         let Some(ui) = self.ui() else { return };
-        ui.set_setting_rows(chrome::setting_rows(&self.settings_with_video()));
+        let fresh = chrome::setting_rows(&self.settings_with_video());
+        if let Some(rows) = chrome::update_setting_rows(&ui.get_setting_rows(), fresh) {
+            ui.set_setting_rows(rows);
+        }
         ui.set_performance(chrome::performance_card(
             &self.hardware,
             self.lite,

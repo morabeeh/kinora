@@ -348,6 +348,37 @@ pub fn setting_rows(s: &Settings) -> ModelRc<SettingRow> {
     ModelRc::new(VecModel::from(rows))
 }
 
+/// Puts fresh Settings rows into the model the page already shows, changing only the rows
+/// that differ and keeping each row's `choices` model when its choices are the same.
+/// Replacing the model (as before) rebuilt every row, so the focused toggle or choice was
+/// destroyed and keyboard focus was lost after each change (QA UX-02). Returns the fresh
+/// model when the shown one can't be updated in place (first fill, different row count).
+#[must_use]
+pub fn update_setting_rows(
+    shown: &ModelRc<SettingRow>,
+    fresh: ModelRc<SettingRow>,
+) -> Option<ModelRc<SettingRow>> {
+    use slint::Model as _;
+    if shown.row_count() != fresh.row_count() || shown.row_count() == 0 {
+        return Some(fresh);
+    }
+    for (index, mut row) in fresh.iter().enumerate() {
+        let Some(old) = shown.row_data(index) else {
+            return Some(fresh);
+        };
+        if old.key != row.key {
+            return Some(fresh);
+        }
+        if old.choices.iter().eq(row.choices.iter()) {
+            row.choices = old.choices.clone();
+        }
+        if old != row {
+            shown.set_row_data(index, row);
+        }
+    }
+    None
+}
+
 /// What the renderer and video output are, in plain words.
 #[derive(Debug, Clone, Copy)]
 pub struct RenderFacts<'a> {
@@ -691,6 +722,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn settings_update_in_place_keeps_unchanged_rows_and_choice_models() {
+        use slint::Model as _;
+        let shown = setting_rows(&Settings::default());
+        let theme_row = (0..shown.row_count())
+            .find(|&i| shown.row_data(i).is_some_and(|r| r.key == "theme"))
+            .unwrap();
+        let theme_choices = shown.row_data(theme_row).unwrap().choices;
+        let mut changed = Settings::default();
+        settings_ui::set(&mut changed, "theme", "light").unwrap();
+        assert!(update_setting_rows(&shown, setting_rows(&changed)).is_none());
+        let row = shown.row_data(theme_row).unwrap();
+        assert_eq!(row.value, "light");
+        // Same model object: the choice buttons (and the keyboard focus) stay.
+        assert_eq!(row.choices, theme_choices);
+        // A different row set replaces the model.
+        let empty = ModelRc::new(VecModel::from(Vec::<SettingRow>::new()));
+        assert!(update_setting_rows(&empty, setting_rows(&changed)).is_some());
     }
 
     #[test]

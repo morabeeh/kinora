@@ -161,21 +161,30 @@ export struct ToolButton {
 
 // A row of icon buttons drawn from a model. Slint generates the button code once per
 // row instead of once per button, which keeps the binary inside its size budget.
+//
+// Keep `buttons` structural (which buttons, in which order): Slint rebuilds every button
+// of the row whenever the array is re-evaluated, and the focused one goes with it, so
+// keyboard focus was lost after Enter on "Zoom in" (the array held the zoom label) or on
+// Info / Mute / Play (QA UX-01). Values that change while the row is shown (checked, icon,
+// label, text) come from `state`: set `has-state` and return the button as it is now.
 export component ButtonRow inherits HorizontalLayout {
     in property <[ToolButton]> buttons;
     in property <bool> tooltip-above;
+    in property <bool> has-state;
     callback clicked(string);
+    pure callback state(ToolButton) -> ToolButton;
     spacing: Theme.space-1;
     for b in root.buttons: IconButton {
-        icon: b.icon;
-        text: b.text;
-        label: b.label;
-        shortcut: b.shortcut;
-        checkable: b.checkable;
-        checked: b.checked;
-        expandable: b.expandable;
-        expanded: b.expanded;
-        enabled: !b.disabled;
+        property <ToolButton> now: root.has-state ? root.state(b) : b;
+        icon: self.now.icon;
+        text: self.now.text;
+        label: self.now.label;
+        shortcut: self.now.shortcut;
+        checkable: self.now.checkable;
+        checked: self.now.checked;
+        expandable: self.now.expandable;
+        expanded: self.now.expanded;
+        enabled: !self.now.disabled;
         tooltip-above: root.tooltip-above;
         clicked => { root.clicked(b.command); }
     }

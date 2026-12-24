@@ -200,13 +200,17 @@ export component TopBar inherits Rectangle {
                 changed-to(f) => { root.zoom-slider(f); }
             }
             ButtonRow {
+                // The zoom label changes with every zoom step: it comes through `state`, so
+                // the row (and the focused button) isn't rebuilt (UX-01).
+                has-state: true;
+                state(b) => { return b.command == "zoom-toggle" ? { text: root.zoom-label, label: b.label, command: b.command } : b; }
                 buttons: root.wide ? [
-                    { text: root.zoom-label, label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
+                    { label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
                     { icon: Icons.zoom-in, label: @tr("Zoom in"), shortcut: "+", command: "zoom-in" },
                     { icon: Icons.arrow-rotate-clockwise, label: @tr("Rotate clockwise"), shortcut: "R", command: "rotate" },
                     { icon: Icons.arrow-minimize, label: @tr("Fit to window"), shortcut: "Ctrl+0", command: "fit" },
                 ] : [
-                    { text: root.zoom-label, label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
+                    { label: @tr("Toggle fit and 100 %"), command: "zoom-toggle" },
                     { icon: Icons.zoom-in, label: @tr("Zoom in"), shortcut: "+", command: "zoom-in" },
                     { icon: Icons.arrow-minimize, label: @tr("Fit to window"), shortcut: "Ctrl+0", command: "fit" },
                 ];
@@ -218,20 +222,38 @@ export component TopBar inherits Rectangle {
         ButtonRow {
             property <ToolButton> delete: { icon: Icons.delete, label: @tr("Move to Trash"), shortcut: "Del", command: "delete" };
             property <ToolButton> edit: { icon: Icons.edit, text: @tr("Edit"), label: @tr("Edit"), shortcut: "E", command: "edit" };
+            // The arrays below only change with the layout; states come through `state`
+            // (UX-01: Enter on Info or Full screen used to drop the keyboard focus).
             property <ToolButton> open-with: {
                 icon: Icons.open, text: @tr("Open with"), label: @tr("Open with another app"),
-                command: "open-with", checked: root.open-with-open, expandable: true, expanded: root.open-with-open };
-            property <ToolButton> info: {
-                icon: root.info-on ? Icons.info-filled : Icons.info, label: @tr("Info"), shortcut: "I",
-                command: "info", checkable: true, checked: root.info-on };
-            property <ToolButton> film: {
-                icon: root.filmstrip-on ? Icons.filmstrip-filled : Icons.filmstrip, label: @tr("Filmstrip"),
-                shortcut: "F", command: "filmstrip", checkable: true, checked: root.filmstrip-on };
-            property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More options"), command: "more", checked: root.more-open,
-                expandable: true, expanded: root.more-open };
-            property <ToolButton> full: {
-                icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
-                label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
+                command: "open-with", expandable: true };
+            property <ToolButton> info: { icon: Icons.info, label: @tr("Info"), shortcut: "I", command: "info", checkable: true };
+            property <ToolButton> film: { icon: Icons.filmstrip, label: @tr("Filmstrip"), shortcut: "F", command: "filmstrip", checkable: true };
+            property <ToolButton> more: { icon: Icons.more-horizontal, label: @tr("More options"), command: "more", expandable: true };
+            property <ToolButton> full: { icon: Icons.full-screen-maximize, label: @tr("Full screen"), shortcut: "F11", command: "fullscreen" };
+            has-state: true;
+            state(b) => {
+                if (b.command == "open-with") {
+                    return { icon: b.icon, text: b.text, label: b.label, command: b.command, checked: root.open-with-open,
+                        expandable: true, expanded: root.open-with-open };
+                }
+                if (b.command == "info") {
+                    return { icon: root.info-on ? Icons.info-filled : Icons.info, label: b.label, shortcut: b.shortcut,
+                        command: b.command, checkable: true, checked: root.info-on };
+                }
+                if (b.command == "filmstrip") {
+                    return { icon: root.filmstrip-on ? Icons.filmstrip-filled : Icons.filmstrip, label: b.label,
+                        shortcut: b.shortcut, command: b.command, checkable: true, checked: root.filmstrip-on };
+                }
+                if (b.command == "more") {
+                    return { icon: b.icon, label: b.label, command: b.command, checked: root.more-open, expandable: true, expanded: root.more-open };
+                }
+                if (b.command == "fullscreen") {
+                    return { icon: root.fullscreen ? Icons.full-screen-minimize : Icons.full-screen-maximize,
+                        label: root.fullscreen ? @tr("Leave full screen") : @tr("Full screen"), shortcut: b.shortcut, command: b.command };
+                }
+                return b;
+            }
             buttons: !root.has-item ? [self.more, self.full]
                 : !root.file-actions ? (root.wide ? [self.info, self.film, self.more, self.full] : [self.info, self.more, self.full])
                 : root.wide ? (root.can-edit ? [self.delete, self.edit, self.info, self.open-with, self.film, self.more, self.full]
