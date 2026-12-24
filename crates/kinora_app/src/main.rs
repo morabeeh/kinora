@@ -78,6 +78,9 @@ fn main() -> anyhow::Result<()> {
     let _log_guard = logging::init()?;
     let args = parse_args();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Kinora");
+    // Large pixel buffers go back to the OS when freed (glibc; Phase 8 soak test).
+    let tuned = kinora_platform::alloc::tune_allocator();
+    tracing::debug!(tuned, "allocator mmap threshold");
     let settings = settings_store::load();
 
     // Single instance: hand the file to a running Kinora and exit.

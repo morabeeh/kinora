@@ -5,6 +5,7 @@
 //! `unsafe` is allowed in this crate only (and in `kinora_video`); every block carries a
 //! `// SAFETY:` comment.
 
+pub mod alloc;
 pub mod clipboard;
 pub mod default_app;
 pub mod desktop;
