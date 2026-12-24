@@ -32,11 +32,13 @@ cleanup:
   - '*.la'
 modules:
   # --- LGPL C libraries, built as shared libraries (dynamic linking, as on every platform).
-  # Pinned by tag and commit; flatpak-builder refuses a tag that moved.
+  # Pinned by tag and commit; flatpak-builder refuses a tag that moved. Every module
+  # installs into /app/lib (the SDK's build tools default to lib64 here).
   - name: libde265
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DENABLE_SDL=OFF
       - -DENABLE_DECODER=OFF
       - -DENABLE_ENCODER=OFF
@@ -52,6 +54,7 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DENABLE_PLUGIN_LOADING=OFF
       - -DWITH_LIBDE265=ON
       - -DWITH_X265=OFF
@@ -85,6 +88,7 @@ modules:
   - name: libass
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dtest=disabled
       - -Dprofile=disabled
       - -Dfuzz=disabled
@@ -98,6 +102,7 @@ modules:
   - name: libplacebo
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dvulkan=disabled
       - -Dopengl=enabled
       - -Dd3d11=disabled
@@ -116,6 +121,7 @@ modules:
   - name: mpv
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dlibmpv=true
       - -Dcplayer=false
       - -Dlua=disabled
