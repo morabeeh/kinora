@@ -1,28 +1,25 @@
-# QA red team — where to resume (written 2026-12-24 ~13:00 UTC)
-
-The account hit its 5-hour usage limit (resets 16:40 UTC) while the QA work was in flight.
+# QA red team — where to resume (updated 2026-12-24 ~16:45 UTC)
 
 ## State of each workstream
 | Workstream | Where | State |
 |---|---|---|
-| core + cache | cloud session `session_01MCrk4VxXzR4M2HzTom52bz`, branch `claude/qa-core-cache` | was in its final checks; read its report / branch |
-| decode + hostile images | cloud session `session_01MCrk4U4W7MD88QrpJwwHvs`, branch `claude/qa-decode` | found a rav1d abort and SVG crashes, was patching |
-| video | cloud session `session_01MCrk4RzLXSGoK9BMMW1ChU` | **never started** (account session limit); send it one message to start it |
-| app + UI/UX | cloud session `session_01MCrk4UE7ZBTBDLgAfXHCSj` | **never started**; same |
-| edit + save chaos | local agent, worktree `.claude/worktrees/agent-a3feb3d1a8899760c`, branch `claude/qa-edit` | uncommitted edits in `crates/kinora_edit` (was rewriting `save.rs`) — not reviewed, not tested |
-| platform + file chaos | local agent, worktree `.claude/worktrees/agent-a2ca2eb50a09d7784`, branch `claude/qa-platform` | 6 commits (trash, Open-with injection, single instance, atomic_write, hardware detection under cgroups/affinity, desktop entry quoting) + uncommitted watch/folder edits and `qa-chaos-files.sh` — not yet reviewed by the orchestrator |
-| xtask + CI + packaging | local agent, worktree `.claude/worktrees/agent-a2bd7c27ff8894d49`, branch `claude/qa-build-pkg` | uncommitted edits in scripts, ci.yml, NSIS, Info.plist, a MIME XML — **overlaps the Phase 8 packaging session** (it owns packaging/**, xtask/src/**, ci.yml): coordinate before merging |
+| core + cache | cloud, `claude/qa-core-cache` | **done, merged** into `claude/qa-hardening` (16 fixes) |
+| decode + hostile images | cloud `session_01MCrk4U4W7MD88QrpJwwHvs`, `claude/qa-decode` | running (app run over the corpus); also asked to fix ORCH-6 (missing file reported as "damaged") |
+| video | cloud `session_01MCrk4RzLXSGoK9BMMW1ChU`, `claude/qa-video` | asked to start at 16:42 (was blocked by the session limit) |
+| app + UI/UX | cloud `session_01MCrk4UE7ZBTBDLgAfXHCSj`, `claude/qa-app-ux` | asked to start at 16:42; also owns a11y F1 (Tab stops), CACHE-03/04, ORCH-1/3/5 |
+| edit + save chaos | local agent, worktree `.claude/worktrees/agent-a3feb3d1a8899760c`, `claude/qa-edit` | resumed 16:41 |
+| platform + file chaos | local agent, worktree `.claude/worktrees/agent-a2ca2eb50a09d7784`, `claude/qa-platform` | resumed 16:41; must merge `claude/qa-hardening` (watch.rs conflict with 0ce7282) |
+| xtask + CI + packaging | local agent, worktree `.claude/worktrees/agent-a2bd7c27ff8894d49`, `claude/qa-build-pkg` | resumed 16:41; packaging/**, xtask/src/**, ci.yml are Phase 8's → findings only |
+| PKG-VULKAN (Windows can't start without vulkan-1.dll) | Phase 8 `claude/p8-packaging` | fix in progress there; our qa-matrix will verify |
 
-Local worktrees live only in this container; if it is gone, those three workstreams restart from scratch.
+Local worktrees exist only in this container.
 
-## Orchestrator's own work (this branch)
-- `.github/workflows/qa-matrix.yml` + `xtask/scripts/qa-desktop-smoke.sh` (Windows/macOS runners). Started by editing `.github/qa-matrix-run.txt` (workflow_dispatch only works from `main`). Not run yet.
-- `xtask/scripts/qa-env-matrix.sh` (Linux tiers, renderers, backends, scales, resolutions, themes, Wayland via headless Weston). Validated on 2 cases; full run not done.
-- `xtask/scripts/qa-signals.sh` + the fix for **VID-SIGTERM** (SIGTERM swallowed by SDL audio's handlers when no audio server exists): `crates/kinora_video/src/process.rs`, called first in `main`. Reproduced before the fix (1/30 tries); the after-fix run is the next step.
-- Open findings not yet handed out: see `docs/qa/REPORT.md` §2 (ORCH-1 triple decode at start-up, ORCH-3 ANSI codes in redirected logs, ORCH-5 no Linux high-contrast detection), plus two from the Phase 8 docs session: backend A on llvmpipe shows 0:00/0:00; backend B leaves the previous photo visible under the transport bar after Space.
+## Orchestrator's own work on `claude/qa-hardening`
+- Fixes: VID-SIGTERM (232c52e), PLAT-WATCH-LOOP (0ce7282, also cured the backend-A-black symptom).
+- Tools: `qa-matrix.yml` + `qa-desktop-smoke.sh` (runners; start by editing `.github/qa-matrix-run.txt`), `qa-env-matrix.sh` (Linux), `qa-signals.sh`.
+- Results: `docs/qa/matrix.md` (Linux before-fix table; after-fix run in progress in the scratchpad, `envm2`), `docs/qa/REPORT.md`.
 
 ## Next steps
-1. After 16:40 UTC: `SendMessage` the three local agents to continue (they keep their context), message the two never-started cloud sessions.
-2. Verify the SIGTERM fix with a release build: `bash xtask/scripts/qa-signals.sh target/release/kinora <out> 20` (twice).
-3. Full `qa-env-matrix.sh` run (3 rounds) → `docs/qa/matrix.md`; then start the runner matrix.
-4. Review + merge sub-branches (check-all + headless scripts), then ask the Phase 8 orchestrator (`session_01MCrk4SYgTchbSg1mjEnsxr`) to merge `claude/qa-hardening`. Its file ownership: fuzz → fuzz/**, test_data/corrupt/**, crash fixes in kinora_decode/kinora_edit/desktop_entry; soak → soak-*.sh, docs/perf.md; packaging → packaging/**, xtask/src/**, ci.yml, open_with/mod.rs; docs → README/CONTRIBUTING/CHANGELOG/user guide (already merged: merge the main line before touching them); a11y → .slint accessibility properties. Learning notes 27–29 and 34 are taken.
+1. Fill `matrix.md` §2 from the after-fix run; re-run the runner matrix once Phase 8's PKG-VULKAN fix is merged into the main line (merge it here first); re-run the macOS arm64 jobs (GitHub capacity cancelled them twice).
+2. Review + merge each sub-branch (check-all + relevant headless scripts on a release build), then send the Phase 8 orchestrator (`session_01MCrk4SYgTchbSg1mjEnsxr`) branch, head, changed files, checks. Flag: core-cache added two lines to `docs/learning/00-start-here.md` (Phase 8 asked nobody to edit the index); platform touches `open_with/desktop_entry.rs` (also touched by Phase 8 fuzz).
+3. Final: REPORT.md complete, summaries to `@parent`, Phase 8 and the owner.
