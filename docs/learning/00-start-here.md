@@ -34,6 +34,7 @@ These notes explain each Rust concept the first time Kinora uses it. Each note c
 | 31 | [Drop guards and the atomic save](31-drop-guards-atomic-save.md) | `using` / `finally`, `File.Replace` |
 | 32 | [Parsing binary formats safely](32-byte-parsing.md) | `ReadOnlySpan<byte>` + `BinaryPrimitives` |
 | 33 | [`Copy` value types and snapshot undo](33-copy-snapshots-undo.md) | `readonly record struct` + `with` |
+| 42 | [Panic hooks and FFI aborts](42-panic-hooks-and-ffi-aborts.md) | `UnhandledException`, `Environment.FailFast` |
 
 ## Where to start reading the code
 1. [`crates/kinora_app/src/main.rs`](../../crates/kinora_app/src/main.rs) is the entry point, like `Program.cs`.
