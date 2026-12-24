@@ -6,7 +6,7 @@
 //! back with `slint::invoke_from_event_loop`, which runs [`with_viewer`] on the UI thread.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,6 +26,7 @@ use slint::ComponentHandle as _;
 use crate::chrome;
 use crate::film::Film;
 use crate::frame;
+use crate::jobs::{Tagged, Tracker};
 use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
 
@@ -110,10 +111,10 @@ pub struct Viewer {
     budgets: Budgets,
     lite: bool,
     folder: FolderModel,
-    pool: WorkerPool<JobKey, JobOutput>,
+    pool: WorkerPool<Tagged<JobKey>, JobOutput>,
     cache: ByteLru<PathBuf, Arc<Decoded>>,
     errors: HashMap<PathBuf, DecodeError>,
-    pending: HashSet<JobKey>,
+    pending: Tracker<JobKey>,
     shown: Shown,
     view: View,
     turns: QuarterTurns,
@@ -227,7 +228,7 @@ pub fn install(
     let pool = WorkerPool::new(
         budgets.decode_workers,
         "decode",
-        |done: Completed<JobKey, JobOutput>| {
+        |done: Completed<Tagged<JobKey>, JobOutput>| {
             // Worker thread → UI thread.
             let _ = slint::invoke_from_event_loop(move || with_viewer(move |v| v.on_job(done)));
         },
@@ -255,7 +256,7 @@ pub fn install(
         pool,
         cache: ByteLru::new(budgets.image_cache_bytes),
         errors: HashMap::new(),
-        pending: HashSet::new(),
+        pending: Tracker::default(),
         shown: Shown::Nothing,
         view: View::Fit,
         turns: QuarterTurns::None,
@@ -573,7 +574,8 @@ impl Viewer {
             return;
         };
         self.pool.advance_generation();
-        self.pending.clear();
+        // Running jobs stay pending: their result is still used (CACHE-03).
+        self.pending.generation_advanced();
         let plan = preload::plan(
             current,
             self.folder.len(),
@@ -616,19 +618,23 @@ impl Viewer {
             path: path.clone(),
             kind,
         };
-        if !self.pending.insert(key.clone()) {
+        let Some((tagged, started)) = self.pending.begin(&key) else {
             return;
-        }
+        };
         let window = self.full_window_size();
         let max_bytes = self.budgets.max_full_decode_bytes;
-        self.pool.submit(key, priority, move || {
+        self.pool.submit(tagged, priority, move || {
+            started.mark();
             run_job(&path, kind, window, max_bytes)
         });
     }
 
-    fn on_job(&mut self, done: Completed<JobKey, JobOutput>) {
-        self.pending.remove(&done.key);
-        let JobKey { path, kind } = done.key;
+    fn on_job(&mut self, done: Completed<Tagged<JobKey>, JobOutput>) {
+        // A result of a job we stopped waiting for (the file changed or went away since).
+        if !self.pending.finish(&done.key) {
+            return;
+        }
+        let JobKey { path, kind } = done.key.key;
         let is_current = self.shown.path() == Some(path.as_path());
         let output = match done.result {
             Ok(output) => output,

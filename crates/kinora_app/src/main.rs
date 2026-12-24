@@ -11,6 +11,7 @@ mod chrome;
 mod encode;
 mod film;
 mod frame;
+mod jobs;
 mod logging;
 mod renderer;
 mod settings_store;

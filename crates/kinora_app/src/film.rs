@@ -6,7 +6,6 @@
 //! - In Lite mode thumbnails pause while the user is navigating (brief §7.6).
 //! - Videos get a placeholder with a ▶ badge (poster frames would need mpv: v1.x).
 
-use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,6 +18,7 @@ use kinora_core::media::MediaKind;
 use kinora_decode::RgbaImage;
 use slint::{Model as _, ModelRc, VecModel};
 
+use crate::jobs::{Tagged, Tracker};
 use crate::ui::FilmItem;
 use crate::viewer::with_viewer;
 
@@ -34,9 +34,9 @@ pub struct Film {
     model: Rc<VecModel<FilmItem>>,
     paths: Vec<PathBuf>,
     kinds: Vec<MediaKind>,
-    pool: WorkerPool<PathBuf, Option<RgbaImage>>,
+    pool: WorkerPool<Tagged<PathBuf>, Option<RgbaImage>>,
     cache: ByteLru<PathBuf, slint::Image>,
-    pending: HashSet<PathBuf>,
+    pending: Tracker<PathBuf>,
     range: (usize, usize),
     current: usize,
     /// Thumbnail edge in physical pixels (72 logical × scale).
@@ -66,7 +66,7 @@ impl Film {
         let pool = WorkerPool::new(
             1,
             "thumbnails",
-            |done: Completed<PathBuf, Option<RgbaImage>>| {
+            |done: Completed<Tagged<PathBuf>, Option<RgbaImage>>| {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_viewer(move |v| v.film_mut().on_done(done));
                 });
@@ -78,7 +78,7 @@ impl Film {
             kinds: Vec::new(),
             pool,
             cache: ByteLru::new(cache_bytes),
-            pending: HashSet::new(),
+            pending: Tracker::default(),
             range: (0, 0),
             current: 0,
             thumb_px: 144,
@@ -107,7 +107,7 @@ impl Film {
             self.request();
         } else {
             self.pool.advance_generation();
-            self.pending.clear();
+            self.pending.generation_advanced();
         }
     }
 
@@ -117,6 +117,9 @@ impl Film {
         if px != self.thumb_px {
             self.thumb_px = px;
             self.cache.clear();
+            // Thumbnails on their way have the old size.
+            self.pool.advance_generation();
+            self.pending.clear();
             self.rebuild_rows();
         }
     }
@@ -131,7 +134,8 @@ impl Film {
         self.paths = paths;
         self.kinds = items.iter().map(|i| i.kind).collect();
         self.pool.advance_generation();
-        self.pending.clear();
+        // A thumbnail being made stays wanted (CACHE-03): don't queue it twice.
+        self.pending.generation_advanced();
         self.rebuild_rows();
     }
 
@@ -199,27 +203,50 @@ impl Film {
             }
             let distance = index.abs_diff(self.current);
             let priority = u8::try_from(distance).unwrap_or(u8::MAX);
+            let Some((tagged, started)) = self.pending.begin(path) else {
+                continue;
+            };
             let path = path.clone();
-            self.pending.insert(path.clone());
             let px = self.thumb_px;
-            self.pool
-                .submit(path.clone(), priority, move || make_thumbnail(&path, px));
+            self.pool.submit(tagged, priority, move || {
+                started.mark();
+                make_thumbnail(&path, px)
+            });
         }
     }
 
-    fn on_done(&mut self, done: Completed<PathBuf, Option<RgbaImage>>) {
-        self.pending.remove(&done.key);
+    /// The file changed or went away: drop its thumbnail (and any being made) and make a
+    /// new one if it is still listed (CACHE-04: Save over the original kept the old one).
+    pub fn forget(&mut self, path: &Path) {
+        let key = path.to_path_buf();
+        let _ = self.cache.remove(&key);
+        self.pending.forget(&key);
+        if let Some(index) = self.paths.iter().position(|p| *p == key)
+            && let Some(kind) = self.kinds.get(index).copied()
+            && index < self.model.row_count()
+        {
+            let row = self.row(&key, kind);
+            self.model.set_row_data(index, row);
+            self.request();
+        }
+    }
+
+    fn on_done(&mut self, done: Completed<Tagged<PathBuf>, Option<RgbaImage>>) {
+        if !self.pending.finish(&done.key) {
+            return;
+        }
+        let Tagged { key, .. } = done.key;
         let Ok(Some(image)) = done.result else {
             return;
         };
         let bytes = u64::from(image.width) * u64::from(image.height) * 4;
         let slint_image = crate::frame::to_slint(&image);
-        self.cache.insert(done.key.clone(), slint_image, bytes, &[]);
-        if let Some(index) = self.paths.iter().position(|p| *p == done.key)
+        self.cache.insert(key.clone(), slint_image, bytes, &[]);
+        if let Some(index) = self.paths.iter().position(|p| *p == key)
             && let Some(kind) = self.kinds.get(index).copied()
             && index < self.model.row_count()
         {
-            let row = self.row(&done.key, kind);
+            let row = self.row(&key, kind);
             self.model.set_row_data(index, row);
         }
     }
