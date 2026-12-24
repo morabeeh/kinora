@@ -1083,8 +1083,12 @@ impl Viewer {
     }
 
     fn render_image(&mut self, ui: &AppWindow, path: &Path, decoded: &Arc<Decoded>) {
+        let render_started = Instant::now();
         let frame_index = self.animation.as_ref().map_or(0, |a| a.index);
-        let source = self.display_source(path, decoded, frame_index);
+        let rotated = self.rotated_source(path, decoded, frame_index);
+        let source = rotated
+            .as_deref()
+            .unwrap_or_else(|| frame_of(decoded, frame_index));
         let (window, _) = self.window_size();
         let full = self
             .turns
@@ -1104,13 +1108,14 @@ impl Viewer {
         if decoded.is_reduced() && scaled.zoom > 1.01 {
             self.request_full(path, decoded);
         }
-        self.present(ui, &source, &scaled, decoded.has_alpha);
+        self.present(ui, source, &scaled, decoded.has_alpha);
         ui.set_zoom_label(format!("{} %", geometry::to_px(plan.zoom * 100.0)).into());
         // f64 → f32 for the UI: a 0..=1 slider position.
         ui.set_zoom_fraction(kinora_core::video::fraction(
             Some(geometry::zoom_to_slider(plan.zoom)),
             Some(1.0),
         ));
+        tracing::debug!(target: "kinora_bench", us = render_started.elapsed().as_micros(), "render");
         if let Some((started, cached)) = self.nav_started.take() {
             tracing::debug!(target: "kinora_bench", us = started.elapsed().as_micros(), cached, "navigation → pixel");
         }
@@ -1134,27 +1139,25 @@ impl Viewer {
         self.submit(path.to_path_buf(), JobKind::Full, 0);
     }
 
-    /// The decoded frame, rotated by the view rotation (cached for the current image).
-    fn display_source(
+    /// The decoded frame rotated by the view rotation (cached for the current image);
+    /// `None` when not rotated: then the decoded pixels are used as they are. (This used to
+    /// copy the whole image on every repaint — every pan or zoom step — QA APP-01.)
+    fn rotated_source(
         &mut self,
         path: &Path,
         decoded: &Decoded,
         frame_index: usize,
-    ) -> Arc<RgbaImage> {
-        let image = decoded
-            .frames
-            .as_ref()
-            .and_then(|f| f.get(frame_index))
-            .map_or(&decoded.image, |f| &f.image);
+    ) -> Option<Arc<RgbaImage>> {
         if self.turns == QuarterTurns::None {
-            return Arc::new(image.clone());
+            return None;
         }
+        let image = frame_of(decoded, frame_index);
         if let Some((p, t, i, img)) = &self.rotated
             && p == path
             && *t == self.turns
             && *i == frame_index
         {
-            return Arc::clone(img);
+            return Some(Arc::clone(img));
         }
         let quarters = match self.turns {
             QuarterTurns::None => 0,
@@ -1169,7 +1172,7 @@ impl Viewer {
             frame_index,
             Arc::clone(&rotated),
         ));
-        rotated
+        Some(rotated)
     }
 
     fn present(&mut self, ui: &AppWindow, source: &RgbaImage, plan: &Plan, alpha: bool) {
@@ -1570,6 +1573,15 @@ impl Viewer {
         }
         true
     }
+}
+
+/// The pixels of animation frame `index` (the still image when there are no frames).
+fn frame_of(decoded: &Decoded, index: usize) -> &RgbaImage {
+    decoded
+        .frames
+        .as_ref()
+        .and_then(|f| f.get(index))
+        .map_or(&decoded.image, |f| &f.image)
 }
 
 /// Only formats that usually carry an EXIF thumbnail are worth a thumbnail job.
