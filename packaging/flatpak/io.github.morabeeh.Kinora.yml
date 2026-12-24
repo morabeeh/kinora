@@ -1,9 +1,13 @@
-# Flatpak manifest (Flathub submission later; not built in CI yet).
-#   flatpak-builder --user --install build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml
-# Cargo sources must be vendored for Flathub (flatpak-cargo-generator.py → cargo-sources.json).
+# Flatpak manifest (built in CI: the "flatpak" job in .github/workflows/ci.yml).
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+#   flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
+#     build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml
+# cargo-sources.json (the vendored crates, so the build runs offline as Flathub requires)
+# is generated from Cargo.lock and git-ignored; packaging/README.md explains why.
+# Flathub submission is a separate step for the owner.
 id: io.github.morabeeh.Kinora
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -19,16 +23,130 @@ finish-args:
   - --filesystem=host
   # Show in folder (Nemo, Nautilus…).
   - --talk-name=org.freedesktop.FileManager1
-build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
-  env:
-    CARGO_HOME: /run/build/kinora/cargo
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/pkgconfig
+  - '*.a'
+  - '*.la'
 modules:
-  # libmpv and libheif are not in the Freedesktop runtime; Flathub has shared modules for
-  # both (flathub/shared-modules: libmpv, and libheif with libde265). Add them here when
-  # submitting; they are LGPL and linked dynamically, as on every platform.
+  # --- LGPL C libraries, built as shared libraries (dynamic linking, as on every platform).
+  # Pinned by tag and commit; flatpak-builder refuses a tag that moved.
+  - name: libde265
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_SDL=OFF
+      - -DENABLE_DECODER=OFF
+      - -DENABLE_ENCODER=OFF
+    sources:
+      - type: git
+        url: https://github.com/strukturag/libde265.git
+        tag: v1.1.3
+        commit: ba62bf4cfb3242f3bf0a45617ff09e35236e4d82
+
+  # HEIC only (HEVC through libde265, built in: no plugin folder to find at run time).
+  # AVIF is decoded by Kinora itself (rav1d), so libheif's AV1 codecs stay off.
+  - name: libheif
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_PLUGIN_LOADING=OFF
+      - -DWITH_LIBDE265=ON
+      - -DWITH_X265=OFF
+      - -DWITH_AOM_DECODER=OFF
+      - -DWITH_AOM_ENCODER=OFF
+      - -DWITH_DAV1D=OFF
+      - -DWITH_RAV1E=OFF
+      - -DWITH_SvtEnc=OFF
+      - -DWITH_KVAZAAR=OFF
+      - -DWITH_UVG266=OFF
+      - -DWITH_VVDEC=OFF
+      - -DWITH_VVENC=OFF
+      - -DWITH_FFMPEG_DECODER=OFF
+      - -DWITH_OpenJPEG_DECODER=OFF
+      - -DWITH_OpenJPEG_ENCODER=OFF
+      - -DWITH_OPENJPH_ENCODER=OFF
+      - -DWITH_JPEG_DECODER=OFF
+      - -DWITH_JPEG_ENCODER=OFF
+      - -DWITH_LIBSHARPYUV=OFF
+      - -DWITH_GDK_PIXBUF=OFF
+      - -DWITH_EXAMPLES=OFF
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_DOCUMENTATION=OFF
+    sources:
+      - type: git
+        url: https://github.com/strukturag/libheif.git
+        tag: v1.23.7
+        commit: 12a259a5882dd99d45ec5fc77e296a3b620d1e2e
+
+  # libmpv: FFmpeg comes from the runtime (its codecs-extra extension adds H.264/HEVC).
+  - name: libass
+    buildsystem: meson
+    config-opts:
+      - -Dtest=disabled
+      - -Dprofile=disabled
+      - -Dfuzz=disabled
+      - -Dcheckasm=disabled
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        tag: 0.17.4
+        commit: bbb3c7f1570a4a021e52683f3fbdf74fe492ae84
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dvulkan=disabled
+      - -Dopengl=enabled
+      - -Dd3d11=disabled
+      - -Dshaderc=disabled
+      - -Dglslang=disabled
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      # The GitHub mirror of code.videolan.org/videolan/libplacebo; its git submodules
+      # (glad, jinja, fast_float) are fetched with it.
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.360.1
+        commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
+
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+      - -Dvulkan=disabled
+      - -Dlibarchive=disabled
+      - -Dcdda=disabled
+      - -Ddvdnav=disabled
+      - -Dlibbluray=disabled
+      - -Duchardet=disabled
+      - -Drubberband=disabled
+      - -Dzimg=disabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.41.0
+        commit: 41f6a645068483470267271e1d09966ca3b9f413
+
+  # --- Kinora itself, from this checkout, with the vendored crates (no network).
   - name: kinora
     buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/kinora/cargo
+        CARGO_NET_OFFLINE: 'true'
+        # libmpv is linked with `-lmpv` (kinora_video/build.rs): let the linker look in /app.
+        LIBRARY_PATH: /app/lib
     build-commands:
       - cargo --offline build --release --locked -p kinora_app
       - install -Dm755 target/release/kinora /app/bin/kinora
@@ -36,7 +154,17 @@ modules:
       - install -Dm644 packaging/linux/io.github.morabeeh.Kinora.metainfo.xml /app/share/metainfo/io.github.morabeeh.Kinora.metainfo.xml
       - install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.morabeeh.Kinora.svg /app/share/icons/hicolor/scalable/apps/io.github.morabeeh.Kinora.svg
       - for s in 16 24 32 48 64 128 256 512; do install -Dm644 packaging/icons/hicolor/${s}x${s}/apps/io.github.morabeeh.Kinora.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.morabeeh.Kinora.png; done
+      - install -Dm644 LICENSE /app/share/licenses/io.github.morabeeh.Kinora/LICENSE
+      - if [ -f THIRD_PARTY_NOTICES.md ]; then install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.morabeeh.Kinora/THIRD_PARTY_NOTICES.md; fi
     sources:
       - type: dir
         path: ../..
+        skip:
+          - target
+          - .git
+          - fuzz/target
+          - build-dir
+          - .flatpak-builder
+          - repo
+          - smoke
       - cargo-sources.json
