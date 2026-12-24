@@ -758,3 +758,14 @@ Where the built UI differs from the draft above, and why:
 8. **Info panel:** the folder scan reads only names, so size and date are read for the one file shown. The colour profile name is not shown yet (decoders don't report it); planned with Phase 6's metadata work.
 9. **Reduce motion:** read from GSettings (`org.gnome.desktop.interface enable-animations`, then Cinnamon's key) and Windows `SPI_GETCLIENTAREAANIMATION`; high contrast from `SPI_GETHIGHCONTRAST` (Windows only). macOS: not read yet.
 10. **Translations:** all `.slint` strings use `@tr`; Rust strings go through `chrome::tr` (identity until a catalogue exists). Language follows the OS. See `docs/learning/19-translations.md`.
+
+### Phase 5 additions (2026-12-24)
+
+11. **Top bar:** Delete is shown for every file (photos and videos); **Open with** (icon + text) at the Wide width, otherwise in ⋯ ("Open with…" in the overflow group). Edit stays hidden until Phase 6.
+12. **⋯ More** is built in Rust (`viewer/actions.rs`, `toggle_more_menu`) for the item and width class: overflow buttons · Open…, Rotate counter-clockwise · Copy, Copy file path, Rename, Show in folder, Save as / Convert…, Set as wallpaper (photo-only rows hidden for videos) · Slideshow, Keyboard shortcuts, Settings.
+13. **Open with** is a second menu card (same component as ⋯; the side slot under B). Rows: remembered apps (newest first), a separator, the default (marked "Default" on the right) and the rest by name, then "Choose another app…" when the OS has a chooser. If no app is registered: one row "No apps found for this file type".
+14. **Delete dialog:** the window's key handler drives it (Enter = the focused control, Esc = Cancel, Tab / arrows cycle Don't ask again → Cancel → Move to Trash). The focus marker is text-coloured with a 1-px gap so it shows on the accent button too. Under backend B it hides the native video and pauses playback (D9).
+15. **Rename field:** clicking elsewhere **cancels** (nothing is renamed by accident); Enter renames; plain-words errors as toasts ("A file with that name already exists").
+16. **Error card:** Enter opens "Open with…" (handled by the window, since an element created later can't take focus in its `init` here); both buttons are reachable with Tab. The buttons are hidden when the file itself is gone.
+17. **Toasts with an action** ("Moved to Trash · Undo") stay 6 s; under backend B the text reads "Moved to Trash · Ctrl+Z to undo" in the top bar.
+18. **Focus rule:** when a menu, the rename field or the dialog closes, keyboard focus returns to the viewer (otherwise the destroyed menu row kept it and shortcuts stopped working).

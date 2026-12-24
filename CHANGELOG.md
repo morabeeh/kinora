@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Phase 5 — file actions & OS integration (implemented and tested on Linux in the cloud incl. simulated Lite; Windows shell parts tested in CI; owner check pending)
+- **Open with** (top bar on wide windows, ⋯ otherwise, error card): Linux reads freedesktop `.desktop` entries and `mimeapps.list` (defaults, added/removed associations, desktop-specific lists, `OnlyShowIn`/`NotShowIn`, `TryExec`, localised names) and launches with the `Exec` field codes; "Choose another app…" is the desktop portal's chooser. Windows uses the Shell's association handlers (`SHAssocEnumHandlers`, like Explorer) and `SHOpenWithDialog`. macOS (v1.1): the default app only. The last 3 choices per type come first. The stutter hint's "Open with VLC" uses the same path.
+- **Delete → Trash** (Del, toolbar): confirmation dialog with "Don't ask again", the next item is shown, a 6 s **Undo** toast and **Ctrl+Z**. Linux: our own freedesktop Trash implementation (home trash and per-drive `.Trash-$uid`, exact restore); Windows: Recycle Bin with restore (`trash` crate); macOS: Trash without Undo. Never deletes permanently.
+- **Rename** (F2) inline in the top bar (name without extension selected, Enter/Esc), updating list order, caches, recent files and the info panel in place.
+- **Copy** (Ctrl+C, the full-resolution image via `arboard`) and **Copy file path** (Ctrl+Shift+C); **Show in folder** (FileManager1 over D-Bus → `xdg-open` fallback; Explorer selection; Finder `-R`); **Set as wallpaper** (Cinnamon/GNOME/MATE `gsettings`, KDE, Windows `SPI_SETDESKWALLPAPER`; other formats converted to JPEG; a stable copy in Kinora's data folder).
+- **Save as / Convert** (Ctrl+S): JPEG, PNG or WebP through `kinora_edit` (metadata kept, atomic write); new setting "JPEG quality when saving".
+- **Live folder watching** (`notify`, debounced 250 ms): files added, removed or renamed by other programs update the list; a changed file is decoded again.
+- **Registration / default viewer**: Settings → General → "Set Kinora as default viewer…" (Linux: user `.desktop` entry + `mimeapps.list` defaults for photos; Windows: per-user ProgID/Capabilities registration and the Default apps page). Application ID `io.github.morabeeh.Kinora`.
+- The ⋯ menu is built in Rust for the current item and width class; menus and dialogs give keyboard focus back to the viewer when they close (fixes a Phase 4 issue where choosing a menu row with the mouse left the keyboard dead).
+- Merged the parallel **`kinora_edit`** library (Phase 6 core: edit stack, geometry, adjustments, renderer, metadata-preserving encoders, lossless JPEG rotation, atomic save).
+- Tests: `xtask/scripts/headless-file-actions.sh` (22 checks under Xvfb in a sandboxed XDG home; in CI), unit tests for desktop entries, `Exec` codes, `mimeapps.list` rules, trash spec format, collision names, trash + restore, folder watcher, default-app merging; Windows-only tests for the Shell handler list, the Recycle Bin round trip and registry writes.
+- Dependencies: `notify` 8.2.2 (CC0-1.0, new), `trash` 5.4.2 (MIT, new, Windows/macOS only); `windows` 0.62.2, `zbus` 5.19.0, `arboard` 3.6.1 (+`image-data`), `libc` 0.2.192 and `image` in the app were already in the tree.
+- Docs: `docs/manual-tests/phase5.md`, Phase 5 in `docs/perf.md`, learning notes 22–24.
+
+#### Known issues
+- Linux release binary **32.9 MB**, over the 32 MB budget (see `docs/perf.md` Phase 5 for the breakdown and the proposed fix).
+- Not verified in the cloud: the real file manager selection (D-Bus), the portal app chooser and save dialog, real wallpaper change, clipboard managers, Windows Explorer/Recycle Bin UI, macOS.
+- Under backend B the "Moved to Trash" toast is text in the top bar ("· Ctrl+Z to undo"), without an Undo button.
+
 ### Phase 4 — UI polish & design system (implemented and tested on Linux in the cloud, start-up tested on Windows/macOS CI; owner check pending)
 - Design spec `docs/design/UI_SPEC.md` (wireframes of every screen in Normal and Lite at 1366×768, shortcut table, theme tokens, icons, motion, accessibility names); the owner asked to proceed without reviewing it first, so its recommendations were adopted as defaults (still open to the owner's review).
 - Theme: light/dark/system tokens with a Lite/software-renderer variant (solid fills, borders instead of shadows, square clipped shapes, no motion), reduce-motion and Windows high contrast; Fluent UI System Icons 1.1.348 (MIT) as SVG.

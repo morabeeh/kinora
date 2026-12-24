@@ -257,3 +257,26 @@ Same container as Phases 2–3 (4 vCPU, Mesa llvmpipe, Xvfb 1366×768). Lite sim
 **Backend A black picture (found, not fixed).** Under Mesa llvmpipe, backend A sometimes shows a black video: mpv itself renders black into our texture (read back with `glReadPixels`). The Phase 3 build does it too (2 of 4 runs), so it predates Phase 4; it was missed because the Phase 3 runs happened to be good. Ruled out: drop shadows, the new layout, `sub-margin-y`, window size, the texture hand-over timing, and GL state (stencil, colour mask, pixel store and unpack buffer are now saved/reset/restored anyway, `crates/kinora_video/src/gl.rs`). A is never chosen on software GL by default (Lite → B), so it needs checking on a real GPU (Mint PC).
 
 **Verified in the cloud:** every screen of `docs/design/UI_SPEC.md` §3 in the Normal and Lite looks, dark and light, at scale 1, 1.25, 1.5 and 2 (`docs/manual-tests/phase4/`); keyboard-only operation (Tab, focus ring, Enter); bundled translation with a test `.po` (German string shown for `LANG=de_DE.UTF-8`); the Phase 2/3 smoke tests (images; video with C and B). **Not verifiable here:** screen reader (AccessKit didn't register on the container's AT-SPI bus), reduce-motion and high-contrast switches, real GPUs, Wayland.
+
+## Phase 5 — file actions & OS integration (2026-12-24, Linux cloud container, release build)
+Same container as Phases 2–4 (4 vCPU, Mesa llvmpipe, Xvfb 1366×768). Lite simulated with `--lite --renderer=software` and `taskset -c 0-1`.
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Launch → first pixel, 12 MP JPEG (warm), Typical (FemtoVG on llvmpipe) | ≤ 250 ms | **140–171 ms** (5 runs; Phase 4: 117–146 ms with another 12 MP test file) | ✅ |
+| Launch → first pixel, simulated Lite | ≤ 600 ms | **51–90 ms** | ✅ |
+| "Open with" list, 400 `.desktop` files (Mint has ~200–400) | — | **7–9 ms** on a helper thread (`open_with_timing`, warm disk cache) | |
+| Move to Trash / Undo, same drive | — | one `rename` + a 100-byte `.trashinfo` (< 1 ms of disk work) | |
+| Folder watcher | — | one update per burst: 250 ms after the last change | |
+| Release binary, Linux (FemtoVG + software) | ≤ 32 MB | **32.84 MB** (32,835,040 B; Phase 4: 31.36 MB) | ❌ **0.84 MB over** |
+| Release binary, Windows / macOS (Skia) | ≤ 40 MB | CI run of this commit (see the job's "Binary size" step) | |
+
+**Binary size — where the +1.48 MB went** (measured by building variants, and by symbol sizes in an unstripped build):
+- New UI (delete dialog, Open with menu, rename field, toast button, error-card buttons, Settings helper row) and the Phase 5 platform code (`open_with`, `shell`, `trash`, `default_app`, `watch`, clipboard): **≈ 0.95 MB**. Already trimmed: one menu instance for ⋯ and Open with (−90 KB).
+- D-Bus calls (file manager `ShowItems`, the portal's app chooser) through `zbus`, which AccessKit already links: **0.27 MB** (measured by stubbing them out).
+- `kinora_edit` (merged library) + Save as: **≈ 0.26 MB** (WebP encoder, colour-profile conversion, metadata writers).
+- `notify` ≈ 0.12 MB, `arboard`'s image path ≈ 0.05 MB (both included in the first item).
+
+**Proposed fix (owner decision; nothing was cut to hide the number):** Phase 6 (edit mode UI) will add roughly another 0.5–1 MB of Slint code. So (a) decide the Linux renderer from the Mint test: if the software renderer is good enough on the Intel iGPU PC, **drop FemtoVG on Linux** (estimated −1 to −2 MB, the Phase 4 proposal); or (b) **raise the Linux budget to 35 MB** for v1 (Windows/macOS have 40 MB with Skia). Not proposed: dropping the D-Bus integrations (0.27 MB for a correct file-manager selection and the system app chooser) or the accessibility bridge.
+
+**Verified in the cloud** (`xtask/scripts/headless-file-actions.sh`, 22 checks, Normal and simulated Lite; three consecutive green runs): Open with (default first, `%U`/`%f`, history), Rename (F2, Esc, re-sort), Delete with/without confirmation + Undo, "Don't ask again", live folder add/remove, Copy path, Copy image, Show in folder (fallback), wallpaper (PNG direct, AVIF → JPEG), error card → Open with, default-viewer helper. Backend B: the delete dialog hides the native video; menus use the side slot (screenshots by hand). **Not verifiable here:** the real file manager selection over D-Bus, the portal app chooser and save dialog, a real wallpaper change, clipboard managers, Windows Explorer/Recycle Bin UI (the Windows API calls themselves are unit-tested in CI), macOS.
