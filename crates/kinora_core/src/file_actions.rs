@@ -110,6 +110,21 @@ impl OpenWithHistory {
         list.truncate(OPEN_WITH_HISTORY);
     }
 
+    /// Drops empty and over-long lists (a hand-edited or hostile settings file); returns
+    /// `true` if anything changed.
+    pub fn trim(&mut self) -> bool {
+        let before = self.by_type.len();
+        let mut changed = false;
+        self.by_type.retain(|_, list| {
+            if list.len() > OPEN_WITH_HISTORY {
+                list.truncate(OPEN_WITH_HISTORY);
+                changed = true;
+            }
+            !list.is_empty()
+        });
+        changed || self.by_type.len() != before
+    }
+
     /// The remembered app ids for `mime`, newest first.
     #[must_use]
     pub fn recent(&self, mime: &str) -> &[String] {
@@ -170,10 +185,17 @@ pub fn check_file_name(name: &str, windows_rules: bool) -> Result<(), NameError>
     if name.trim().is_empty() {
         return Err(NameError::Empty);
     }
-    if name == "." || name == ".." {
+    if name == "." || name == ".." || (windows_rules && is_windows_device_name(name)) {
         return Err(NameError::Reserved);
     }
-    if name.len() > 255 {
+    // ext4 & co. count UTF-8 bytes; NTFS counts UTF-16 units, so a 200-character CJK name
+    // (600 bytes) is fine on Windows (CORE-10).
+    let too_long = if windows_rules {
+        name.encode_utf16().count() > 255
+    } else {
+        name.len() > 255
+    };
+    if too_long {
         return Err(NameError::TooLong);
     }
     let forbidden: &[char] = if windows_rules {
@@ -191,6 +213,26 @@ pub fn check_file_name(name: &str, windows_rules: bool) -> Result<(), NameError>
         return Err(NameError::BadEnding);
     }
     Ok(())
+}
+
+/// `CON`, `NUL`, `COM1`, `LPT1`… with or without an extension (`nul.jpg`): Windows maps
+/// these to devices, so a rename to one fails or, worse, writes to the device (CORE-09).
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    match upper.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,
+        _ => {
+            let (prefix, digit) = (upper.get(..3), upper.get(3..));
+            matches!(prefix, Some("COM" | "LPT"))
+                && matches!(
+                    digit,
+                    Some(
+                        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                )
+        }
+    }
 }
 
 /// The part of `name` the rename field pre-selects: everything before the last dot
@@ -284,6 +326,49 @@ mod tests {
             check_file_name(&"x".repeat(256), false),
             Err(NameError::TooLong)
         );
+    }
+
+    #[test]
+    fn windows_device_names_are_reserved() {
+        for name in [
+            "CON",
+            "con.jpg",
+            "Nul.tar.gz",
+            "COM1.png",
+            "lpt9",
+            "aux .jpg",
+            "COM¹.jpg",
+        ] {
+            assert_eq!(
+                check_file_name(name, true),
+                Err(NameError::Reserved),
+                "{name}"
+            );
+            assert_eq!(
+                check_file_name(name, false),
+                Ok(()),
+                "{name} is fine on Linux"
+            );
+        }
+        for name in [
+            "console.jpg",
+            "COM10.jpg",
+            "nullable.png",
+            "com.jpg",
+            "LPT.png",
+            "icon.jpg",
+        ] {
+            assert_eq!(check_file_name(name, true), Ok(()), "{name}");
+        }
+    }
+
+    #[test]
+    fn length_limit_follows_the_file_system() {
+        let cjk = "写".repeat(200); // 200 UTF-16 units, 600 UTF-8 bytes
+        assert_eq!(check_file_name(&cjk, true), Ok(()));
+        assert_eq!(check_file_name(&cjk, false), Err(NameError::TooLong));
+        let emoji = "😀".repeat(128); // 256 UTF-16 units (surrogate pairs)
+        assert_eq!(check_file_name(&emoji, true), Err(NameError::TooLong));
     }
 
     #[test]
