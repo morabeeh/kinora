@@ -38,3 +38,13 @@ pub enum EditError {
     #[error("{0} files can't be saved in place; save a copy instead")]
     CannotOverwrite(&'static str),
 }
+
+impl EditError {
+    pub(crate) fn io(action: &'static str, path: &std::path::Path, source: std::io::Error) -> Self {
+        Self::Io {
+            action,
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}

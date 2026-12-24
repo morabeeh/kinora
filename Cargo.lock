@@ -3127,8 +3127,12 @@ dependencies = [
 name = "kinora_edit"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "image-webp",
+ "kamadak-exif",
  "kinora_core",
  "kinora_decode",
+ "moxcms",
  "proptest",
  "thiserror 2.0.21",
  "tracing",
