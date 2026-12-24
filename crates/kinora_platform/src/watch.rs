@@ -86,6 +86,7 @@ fn debounce(
         let mut paths = BTreeSet::new();
         let mut rescan = false;
         let mut take = |event: notify::Result<notify::Event>| match event {
+            Ok(event) if !changes_content(&event) => {}
             Ok(event) => {
                 rescan |= event.need_rescan();
                 // Only direct children: a non-recursive watch can still report the folder.
@@ -111,6 +112,23 @@ fn debounce(
         } else if !paths.is_empty() {
             on_change(Change::Paths(paths.into_iter().collect()));
         }
+    }
+}
+
+/// Whether an event can mean the file list or a file's pixels changed.
+///
+/// Reads are not changes: notify 8 reports `open` and `close after reading` (inotify
+/// `IN_OPEN`, `IN_CLOSE_NOWRITE`) as [`EventKind::Access`], and Kinora reads every file it
+/// shows. Passing those on made each decode report its own file as "modified", which the
+/// viewer answered with a new decode: a loop every [`QUIET`] (docs/qa/REPORT.md,
+/// PLAT-WATCH-LOOP). `close after writing` stays: an editor that saves in place ends with it.
+fn changes_content(event: &notify::Event) -> bool {
+    use notify::EventKind;
+    use notify::event::{AccessKind, AccessMode};
+    match event.kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
     }
 }
 
@@ -149,5 +167,55 @@ mod tests {
         assert_eq!(paths, [b]);
         drop(watcher);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reading_a_file_is_not_a_change_but_writing_it_is() {
+        let dir = std::env::temp_dir().join(format!("kinora-watch-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let file = dir.join("photo.jpg");
+        std::fs::write(&file, b"pixels").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let watcher = FolderWatcher::start(&dir, move |c| {
+            let _ = tx.send(c);
+        })
+        .unwrap();
+        // What the viewer does when it shows a file: open, read, close (three times).
+        for _ in 0..3 {
+            assert_eq!(std::fs::read(&file).unwrap(), b"pixels");
+        }
+        assert!(
+            rx.recv_timeout(QUIET * 4).is_err(),
+            "reading the file was reported as a change"
+        );
+        std::fs::write(&file, b"edited").unwrap();
+        let Change::Paths(paths) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("expected paths");
+        };
+        assert_eq!(paths, [file]);
+        drop(watcher);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn access_events_are_filtered_except_close_after_write() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind};
+        use notify::{Event, EventKind};
+        let kind = |k| Event::new(k);
+        assert!(!changes_content(&kind(EventKind::Access(
+            AccessKind::Open(AccessMode::Any)
+        ))));
+        assert!(!changes_content(&kind(EventKind::Access(
+            AccessKind::Close(AccessMode::Read)
+        ))));
+        assert!(!changes_content(&kind(EventKind::Access(AccessKind::Read))));
+        assert!(changes_content(&kind(EventKind::Access(
+            AccessKind::Close(AccessMode::Write)
+        ))));
+        assert!(changes_content(&kind(EventKind::Modify(ModifyKind::Any))));
+        assert!(changes_content(&kind(EventKind::Create(CreateKind::File))));
+        assert!(changes_content(&kind(EventKind::Any)));
     }
 }
