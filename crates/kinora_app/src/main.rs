@@ -137,7 +137,12 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn restart_with_software_renderer() -> anyhow::Result<()> {
-    let exe = std::env::current_exe().context("cannot find our own executable")?;
+    // From an AppImage, restart the .AppImage file: our own executable lives in its
+    // temporary mount, which goes away when this process exits.
+    let exe = match std::env::var_os("APPIMAGE") {
+        Some(appimage) => std::path::PathBuf::from(appimage),
+        None => std::env::current_exe().context("cannot find our own executable")?,
+    };
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     args.push("--renderer=software".into());
     args.push("--new-window".into());

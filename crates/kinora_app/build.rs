@@ -20,6 +20,15 @@ fn has_translations(dir: &Path) -> bool {
 
 fn main() -> Result<(), slint_build::CompileError> {
     println!("cargo:rerun-if-changed=translations");
+    // Windows (MSVC): load libmpv only when the first video plays (delay-load), so
+    // Kinora starts and shows photos even where libmpv or its imports (`vulkan-1.dll`)
+    // can't load; kinora_video probes the DLL first and reports a normal error.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os == "windows" && target_env == "msvc" {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:libmpv-2.dll");
+        println!("cargo:rustc-link-arg=delayimp.lib");
+    }
     let mut config = slint_build::CompilerConfiguration::new();
     if has_translations(Path::new("translations")) {
         config = config.with_bundled_translations("translations");
