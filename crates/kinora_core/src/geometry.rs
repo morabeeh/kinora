@@ -5,7 +5,8 @@
 //! The output of [`plan`] tells the CPU viewport renderer which rectangle of the decoded
 //! image to scale to which on-screen size.
 
-/// Smallest and largest zoom factors.
+/// Smallest zoom factor of the zoom steps, keys and slider. Fit (and zooming out as far as
+/// Fit) may go lower, so an extreme panorama still fits the window (CORE-06).
 pub const MIN_ZOOM: f64 = 0.01;
 /// Largest zoom factor (6400 %).
 pub const MAX_ZOOM: f64 = 64.0;
@@ -94,7 +95,25 @@ pub fn fit_zoom(image: Size, window: Size, options: FitOptions) -> f64 {
     } else {
         zoom.min(1.0)
     };
-    zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    // Both sizes are at least 1×1, so the ratio is positive and finite; no lower clamp:
+    // Fit must show the whole image even when it is more than 100× the window.
+    zoom.min(MAX_ZOOM)
+}
+
+/// The smallest zoom allowed for this image: 1 %, or the fit zoom when that is smaller.
+fn min_zoom(image: Size, window: Size, options: FitOptions) -> f64 {
+    fit_zoom(image, window, options).min(MIN_ZOOM)
+}
+
+/// `value`, or `fallback` when `value` is NaN.
+fn or_if_nan(value: f64, fallback: f64) -> f64 {
+    if value.is_nan() { fallback } else { value }
+}
+
+/// A window point, with NaN/infinite coordinates replaced by the window centre.
+fn sane_point(point: (f64, f64), window: Size) -> (f64, f64) {
+    let axis = |v: f64, size: f64| if v.is_finite() { v } else { size / 2.0 };
+    (axis(point.0, window.w()), axis(point.1, window.h()))
 }
 
 /// One frame of the viewport: which part of the image goes where on screen.
@@ -121,7 +140,20 @@ pub fn plan(image: Size, window: Size, view: View, options: FitOptions) -> Plan 
             (image.w() / 2.0, image.h() / 2.0),
             true,
         ),
-        View::Zoom { zoom, center } => (zoom.clamp(MIN_ZOOM, MAX_ZOOM), center, false),
+        View::Zoom { zoom, center } => {
+            // NaN survives `clamp` and would poison the crop and every later pan/zoom
+            // (CORE-04): fall back to the fit zoom / the image centre instead.
+            let zoom = if zoom.is_nan() {
+                fit_zoom(image, window, options)
+            } else {
+                zoom.clamp(min_zoom(image, window, options), MAX_ZOOM)
+            };
+            let center = (
+                or_if_nan(center.0, image.w() / 2.0),
+                or_if_nan(center.1, image.h() / 2.0),
+            );
+            (zoom, center, false)
+        }
     };
     let out_w = to_px((image.w() * zoom).min(window.w())).max(1);
     let out_h = to_px((image.h() * zoom).min(window.h())).max(1);
@@ -172,7 +204,12 @@ pub fn zoom_at(
     anchor: (f64, f64),
 ) -> View {
     let before = plan(image, window, view, options);
-    let zoom = new_zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+    let zoom = if new_zoom.is_nan() {
+        before.zoom
+    } else {
+        new_zoom.clamp(min_zoom(image, window, options), MAX_ZOOM)
+    };
+    let anchor = sane_point(anchor, window);
     let under = before.image_point(anchor);
     let mid = (window.w() / 2.0, window.h() / 2.0);
     let center = (
@@ -196,8 +233,13 @@ const STEPS: &[f64] = &[
 /// Next zoom step in (`steps > 0`) or out (`steps < 0`) from `zoom`.
 #[must_use]
 pub fn step_zoom(zoom: f64, steps: i32) -> f64 {
-    let mut z = zoom;
-    for _ in 0..steps.unsigned_abs() {
+    let mut z = if zoom.is_nan() { 1.0 } else { zoom };
+    // More steps than there are levels always ends at an end of the table, so don't loop
+    // two billion times for a huge (e.g. accumulated wheel) step count (CORE-05).
+    let count = steps
+        .unsigned_abs()
+        .min(u32::try_from(STEPS.len()).unwrap_or(u32::MAX));
+    for _ in 0..count {
         z = if steps > 0 {
             STEPS
                 .iter()
@@ -210,7 +252,7 @@ pub fn step_zoom(zoom: f64, steps: i32) -> f64 {
                 .rev()
                 .copied()
                 .find(|s| *s < z * 0.999)
-                .unwrap_or(MIN_ZOOM)
+                .unwrap_or_else(|| z.min(MIN_ZOOM))
         };
     }
     z
@@ -221,7 +263,11 @@ pub fn step_zoom(zoom: f64, steps: i32) -> f64 {
 pub fn pan(image: Size, window: Size, view: View, options: FitOptions, delta: (f64, f64)) -> View {
     let p = plan(image, window, view, options);
     let c = p.center();
-    let center = (c.0 - delta.0 / p.zoom, c.1 - delta.1 / p.zoom);
+    let finite = |d: f64| if d.is_nan() { 0.0 } else { d };
+    let center = (
+        c.0 - finite(delta.0) / p.zoom,
+        c.1 - finite(delta.1) / p.zoom,
+    );
     let clamped = plan(
         image,
         window,
@@ -307,6 +353,7 @@ pub const SLIDER_MAX_ZOOM: f64 = 8.0;
 #[must_use]
 pub fn zoom_to_slider(zoom: f64) -> f64 {
     let (lo, hi) = (SLIDER_MIN_ZOOM.ln(), SLIDER_MAX_ZOOM.ln());
+    let zoom = or_if_nan(zoom, 1.0);
     ((zoom.clamp(SLIDER_MIN_ZOOM, SLIDER_MAX_ZOOM).ln() - lo) / (hi - lo)).clamp(0.0, 1.0)
 }
 
@@ -314,6 +361,7 @@ pub fn zoom_to_slider(zoom: f64) -> f64 {
 #[must_use]
 pub fn slider_to_zoom(position: f64) -> f64 {
     let (lo, hi) = (SLIDER_MIN_ZOOM.ln(), SLIDER_MAX_ZOOM.ln());
+    let position = or_if_nan(position, zoom_to_slider(1.0));
     (lo + position.clamp(0.0, 1.0) * (hi - lo)).exp()
 }
 
@@ -355,6 +403,26 @@ mod tests {
             1.8
         ));
         assert!(close(fit_zoom(BIG, SCREEN, OPT), 0.27));
+    }
+
+    #[test]
+    fn fit_shows_the_whole_of_an_extreme_panorama() {
+        let pano = Size::new(400_000, 2_000);
+        let p = plan(pano, SCREEN, View::Fit, OPT);
+        assert!(p.zoom < MIN_ZOOM);
+        assert!(close(p.crop.0, 0.0) && close(p.crop.2, 400_000.0), "{p:?}");
+        assert_eq!(p.out.width, 1920);
+        // Zooming out from Fit stays at Fit's zoom; zooming in goes to the first step.
+        let out = zoom_at(
+            pano,
+            SCREEN,
+            View::Fit,
+            OPT,
+            step_zoom(p.zoom, -1),
+            (960.0, 540.0),
+        );
+        assert!(matches!(out, View::Zoom { zoom, .. } if close(zoom, p.zoom)));
+        assert!(close(step_zoom(p.zoom, 1), MIN_ZOOM));
     }
 
     #[test]
@@ -430,6 +498,9 @@ mod tests {
         assert!(close(step_zoom(64.0, 1), 64.0));
         assert!(close(step_zoom(0.01, -3), 0.01));
         assert!(close(step_zoom(1.0, 0), 1.0));
+        assert!(close(step_zoom(1.0, i32::MAX), MAX_ZOOM));
+        assert!(close(step_zoom(1.0, i32::MIN), MIN_ZOOM));
+        assert!(close(step_zoom(f64::NAN, 1), 1.25));
     }
 
     #[test]
@@ -483,9 +554,78 @@ mod tests {
         }
 
         #[test]
-        fn fit_always_fits(iw in 1u32..50_000, ih in 1u32..50_000, ww in 50u32..8000, wh in 50u32..5000) {
+        fn fit_always_fits(iw in 1u32..500_000, ih in 1u32..500_000, ww in 1u32..8000, wh in 1u32..5000) {
             let p = plan(Size::new(iw, ih), Size::new(ww, wh), View::Fit, OPT);
             prop_assert!(p.out.width <= ww && p.out.height <= wh);
+            // The whole image is visible (to within the 1 px rounding of the output size).
+            prop_assert!(p.crop.2 >= f64::from(iw) * 0.98 || p.crop.2 + 1.0 / p.zoom >= f64::from(iw), "{p:?}");
+            prop_assert!(p.crop.3 >= f64::from(ih) * 0.98 || p.crop.3 + 1.0 / p.zoom >= f64::from(ih), "{p:?}");
+        }
+    }
+
+    fn any_f64() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            Just(f64::NAN),
+            Just(f64::INFINITY),
+            Just(f64::NEG_INFINITY),
+            Just(0.0),
+            Just(-0.0),
+            Just(f64::MAX),
+            Just(f64::MIN_POSITIVE),
+            -1e12f64..1e12,
+        ]
+    }
+
+    fn any_size() -> impl Strategy<Value = Size> {
+        let dim = prop_oneof![
+            Just(0u32),
+            Just(1),
+            Just(65_535),
+            Just(u32::MAX),
+            0u32..100_000
+        ];
+        (dim.clone(), dim).prop_map(|(w, h)| Size::new(w, h))
+    }
+
+    fn finite_view(v: View) -> bool {
+        match v {
+            View::Fit => true,
+            View::Zoom { zoom, center } => {
+                zoom.is_finite() && center.0.is_finite() && center.1.is_finite()
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+        #[test]
+        fn hostile_numbers_never_escape(
+            image in any_size(), window in any_size(),
+            zoom in any_f64(), cx in any_f64(), cy in any_f64(),
+            ax in any_f64(), ay in any_f64(), enlarge in any::<bool>(),
+        ) {
+            let options = FitOptions { enlarge_small: enlarge };
+            let view = View::Zoom { zoom, center: (cx, cy) };
+            for v in [View::Fit, view] {
+                let p = plan(image, window, v, options);
+                prop_assert!(p.zoom.is_finite() && p.zoom > 0.0 && p.zoom <= MAX_ZOOM, "{p:?}");
+                let (l, t, w, h) = p.crop;
+                prop_assert!([l, t, w, h].iter().all(|x| x.is_finite()), "{p:?}");
+                prop_assert!(l >= 0.0 && t >= 0.0 && w > 0.0 && h > 0.0, "{p:?}");
+                prop_assert!(l + w <= image.w() * (1.0 + 1e-9) && t + h <= image.h() * (1.0 + 1e-9), "{p:?}");
+                prop_assert!(p.out.width >= 1 && p.out.width <= window.width.max(1));
+                prop_assert!(p.out.height >= 1 && p.out.height <= window.height.max(1));
+                let z = zoom_at(image, window, v, options, zoom, (ax, ay));
+                prop_assert!(finite_view(z), "zoom_at {z:?}");
+                let q = pan(image, window, v, options, (ax, ay));
+                prop_assert!(finite_view(q), "pan {q:?}");
+                let d = toggle_fit_actual(image, window, v, options, (ax, ay));
+                prop_assert!(finite_view(d), "toggle {d:?}");
+                let _ = can_pan(image, window, v, options);
+            }
+            prop_assert!(step_zoom(zoom, 3).is_finite());
+            prop_assert!(zoom_to_slider(zoom).is_finite());
+            prop_assert!(slider_to_zoom(zoom).is_finite());
         }
     }
 }
