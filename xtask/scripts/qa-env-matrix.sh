@@ -87,9 +87,21 @@ launch() { # <cores> <mem MB|0> <log> <args...>
 }
 peak_mb() { if [ -n "$CG" ] && [ -f "$CG/memory.max_usage_in_bytes" ]; then echo $(( $(cat "$CG/memory.max_usage_in_bytes") / 1048576 )); else echo "-"; fi; }
 drop_cg() { [ -n "$CG" ] && rmdir "$CG" 2>/dev/null; CG=""; }
-blank() { # 1 if the middle of the screenshot (the canvas) is (almost) one colour
-  local sd; sd=$(convert "$1" -gravity center -crop 60%x60%+0+0 +repage -colorspace Gray -format '%[fx:standard_deviation]' info: 2>/dev/null || echo 0)
-  python3 -c "import sys; sys.exit(0 if float('$sd') < 0.01 else 1)" && echo 1 || echo 0
+blank() { # 1 if the canvas (screenshot minus the bars) shows (almost) nothing but background.
+  # Counts pixels that differ from the most common colour: a standard deviation can't see
+  # a small photo shown 1:1 on a 4K screen.
+  python3 -I -W ignore - "$1" <<'PY' && echo 1 || echo 0
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+im = im.crop((0, int(h * 0.08), w, int(h * 0.85)))
+im.thumbnail((960, 960))
+pixels = list(im.getdata())
+bg = max(set(pixels), key=pixels.count)
+other = sum(1 for p in pixels if max(abs(a - b) for a, b in zip(p, bg)) > 12)
+sys.exit(0 if other < 60 else 1)
+PY
 }
 
 # case <name> <x11|wayland> <WxH> <scale> <cores> <memMB> <theme> <lite true|false|auto> <backend|-> <args...>

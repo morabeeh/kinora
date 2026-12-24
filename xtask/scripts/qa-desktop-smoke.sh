@@ -38,6 +38,15 @@ cp "$DATA/images/photo.jxl" "$HOSTILE/Ünïcødé 写真 🎞 #%;'/фото é �
 cp "$DATA/images/source.png" "$HOSTILE/.hidden leading dot.png"
 long=$(printf 'n%.0s' $(seq 200)); cp "$DATA/images/source.png" "$HOSTILE/$long.png"
 
+# Windows (Git Bash): MSYS rewrites arguments that look like POSIX paths, and splits ones
+# with ';' as path lists (a file named "a;b" broke). Pass native paths, convert nothing.
+if [ -n "${WINDIR:-}" ] && command -v cygpath > /dev/null; then
+  export MSYS2_ARG_CONV_EXCL='*'
+  native() { cygpath -w "$1"; }
+else
+  native() { printf '%s' "$1"; }
+fi
+
 log_of() { cat "$1"/logs/kinora*.log 2>/dev/null; }
 # grep the files directly: `cat … | grep -q` under pipefail fails with SIGPIPE when grep
 # stops early, which would turn "found" into "not found".
@@ -49,6 +58,11 @@ run_case() {
   local envs=()
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
+  local a args=()
+  for a in "$@"; do
+    case "$a" in /*) args+=("$(native "$a")") ;; *) args+=("$a") ;; esac
+  done
+  set -- "${args[@]+"${args[@]}"}"
   local round
   for round in $(seq "$ROUNDS"); do
     TOTAL=$((TOTAL + 1))

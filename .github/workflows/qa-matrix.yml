@@ -112,6 +112,29 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; fi
           if [ "$RUNNER_OS" = Windows ]; then powershell -c "Get-CimInstance Win32_OperatingSystem | Select Caption,Version; Get-CimInstance Win32_VideoController | Select Name"; fi
 
+      # Can every DLL the tests and the app need be loaded? (windows-2022 failed the
+      # kinora_video tests with STATUS_DLL_NOT_FOUND; this names the missing one.)
+      - name: DLL load check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $tools = Get-ChildItem "$vs\VC\Tools\MSVC" | Sort-Object Name | Select-Object -Last 1
+          $dumpbin = "$($tools.FullName)\bin\Hostx64\x64\dumpbin.exe"
+          foreach ($dll in @("$env:KINORA_MPV_DIR\libmpv-2.dll") + (Get-ChildItem C:\vcpkg\installed\x64-windows\bin\*.dll).FullName) {
+            try { [void][System.Runtime.InteropServices.NativeLibrary]::Load($dll); Write-Host "OK   $dll" }
+            catch {
+              Write-Host "FAIL $dll : $($_.Exception.Message)"
+              & $dumpbin /nologo /dependents $dll | Select-String '\.dll' | % {
+                $name = $_.ToString().Trim()
+                $found = (Get-Command $name -ErrorAction SilentlyContinue) -or (Test-Path "$env:WINDIR\System32\$name")
+                Write-Host "       needs $name $(if ($found) { '(found)' } else { '(MISSING)' })"
+              }
+            }
+          }
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -196,6 +219,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          # The notices need cargo-about (ci.yml generates them); a placeholder is enough here.
+          [ -f THIRD_PARTY_NOTICES.md ] || echo "QA matrix build: notices not generated" > THIRD_PARTY_NOTICES.md
           cargo xtask macos-app
           for round in 1 2; do
             for args in "" "--renderer=software" "--lite"; do
