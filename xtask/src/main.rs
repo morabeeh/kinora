@@ -19,6 +19,8 @@ Commands:
   licenses    regenerate THIRD_PARTY_NOTICES.md with cargo-about
   icons       render packaging/icons/kinora.svg to PNG/ICO/ICNS and the window icon
   deb         build target/packages/kinora_<version>_amd64.deb (after a release build)
+  appimage    build target/packages/Kinora-<version>-x86_64.AppImage (after a release build;
+              needs linuxdeploy: bash packaging/appimage/fetch-tools.sh)
   macos-app   build target/packages/Kinora.app (after a release build on macOS)
   help        show this message";
 
@@ -29,6 +31,7 @@ fn main() -> ExitCode {
         Some("licenses") => licenses(),
         Some("icons") => package::icons(),
         Some("deb") => package::deb(),
+        Some("appimage") => package::appimage(),
         Some("macos-app") => package::macos_app(),
         Some("help" | "-h" | "--help") | None => {
             println!("{HELP}");

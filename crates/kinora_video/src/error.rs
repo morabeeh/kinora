@@ -1,6 +1,10 @@
 /// Everything that can go wrong in video playback.
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
+    /// libmpv (or a library it needs, such as `vulkan-1.dll`) can't be loaded on this PC
+    /// (Windows, where libmpv is delay-loaded): video is unavailable, photos still work.
+    #[error("the video library could not be loaded: {0}")]
+    LibraryMissing(String),
     /// `mpv_create` failed (out of memory or a broken libmpv).
     #[error("libmpv could not be created")]
     Unavailable,

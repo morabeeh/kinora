@@ -265,6 +265,7 @@ export component EditView inherits Rectangle {
         color: Theme.canvas-text-dim;
         horizontal-alignment: center;
         accessible-label: @tr("Size");
+        accessible-value: root.size-label;
     }
 
     // --- edit bar ---
@@ -312,6 +313,11 @@ export component EditView inherits Rectangle {
                     height: 4px;
                     y: (parent.height - self.height) / 2;
                     background: Theme.seek-track;
+                    accessible-role: progress-indicator;
+                    accessible-label: @tr("Saving…");
+                    accessible-value: round(root.save-progress * 100) + " %";
+                    accessible-value-minimum: 0;
+                    accessible-value-maximum: 100;
                     Rectangle { x: 0; width: parent.width * root.save-progress; background: Theme.accent; }
                 }
                 TextButton { text: @tr("Cancel"); label: @tr("Cancel saving"); clicked => { root.command("cancel-save"); } }

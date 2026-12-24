@@ -45,7 +45,9 @@ mod imp {
     use super::{DesktopPrefs, parse_gsettings_bool};
 
     fn gsettings(schema: &str, key: &str) -> Option<bool> {
-        let output = std::process::Command::new("gsettings")
+        let mut command = std::process::Command::new("gsettings");
+        crate::open_with::clean_child_env(&mut command);
+        let output = command
             .args(["get", schema, key])
             .stderr(std::process::Stdio::null())
             .output()

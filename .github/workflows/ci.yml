@@ -187,6 +187,50 @@ jobs:
           cargo xtask deb
           bash xtask/scripts/test-deb.sh target/packages/kinora_*_amd64.deb test_data/images smoke/deb
 
+      # Phase 8: the AppImage, from the same release binary. linuxdeploy and its AppImage
+      # plugin are pinned by release tag + SHA-256 in fetch-tools.sh. The test runs it through
+      # FUSE (libfuse2, as on Mint), checks the bundle, opens every test image, and checks that
+      # apps started through Open with / Show in folder / wallpaper don't inherit the bundle's
+      # environment; then it runs again in a fresh ubuntu:24.04 container without libmpv,
+      # libheif or FFmpeg installed.
+      - name: Package and test the AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2t64
+          bash packaging/appimage/fetch-tools.sh
+          cargo xtask appimage
+          ls -l target/packages/*.AppImage
+          KINORA_APPIMAGE_FUSE=1 bash xtask/scripts/test-appimage.sh target/packages/Kinora-*-x86_64.AppImage test_data smoke/appimage
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 bash xtask/scripts/test-appimage.sh --clean target/packages/Kinora-*-x86_64.AppImage test_data
+
+      # libmpv-2.dll imports vulkan-1.dll, which only GPU drivers install: ship the Khronos
+      # Vulkan loader (Apache-2.0) next to it, built here from a pinned release. Without a
+      # Vulkan driver mpv's Vulkan output just fails and it uses Direct3D 11 / OpenGL.
+      - name: Build the Vulkan loader (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          # Pinned (Phase 8). To update, change the tag and both commits together.
+          $tag = "v1.4.372"
+          $commits = @{ headers = "b32b336a4e540ca06c830c48deee337b6f5bca20"; loader = "624db06fcf3e47160a13aa9651601dc0f147c0dd" }
+          $vk = "$env:RUNNER_TEMP\vulkan"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Headers.git "$vk\headers"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Loader.git "$vk\loader"
+          foreach ($name in $commits.Keys) {
+            $head = git -C "$vk\$name" rev-parse HEAD
+            if ($head -ne $commits[$name]) { throw "Vulkan-$name $tag is at $head, expected $($commits[$name])" }
+          }
+          cmake -S "$vk\headers" -B "$vk\headers-build" -DCMAKE_INSTALL_PREFIX="$vk\prefix"
+          cmake --install "$vk\headers-build"
+          cmake -S "$vk\loader" -B "$vk\loader-build" -A x64 -DCMAKE_PREFIX_PATH="$vk\prefix" -DBUILD_TESTS=OFF
+          cmake --build "$vk\loader-build" --config Release --parallel
+          $dll = Get-ChildItem "$vk\loader-build" -Recurse -Filter vulkan-1.dll | Select-Object -First 1
+          if (-not $dll) { throw "vulkan-1.dll was not built" }
+          Get-Item $dll.FullName | Format-List Name, Length, VersionInfo
+          echo "KINORA_VULKAN_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
+          echo "KINORA_VULKAN_LICENSE=$vk\loader\LICENSE.txt" >> $env:GITHUB_ENV
+
       - name: Package and install-test the installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -197,6 +241,16 @@ jobs:
           Copy-Item target\release\kinora.exe $stage
           Copy-Item "$env:KINORA_MPV_DIR\libmpv-2.dll" $stage
           Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll $stage
+          # Phase 8: the Vulkan loader libmpv imports, and the Visual C++ runtime that
+          # kinora.exe and the vcpkg DLLs import (app-local, as Microsoft allows), so a fresh
+          # PC needs nothing else.
+          Copy-Item $env:KINORA_VULKAN_DLL $stage
+          Copy-Item $env:KINORA_VULKAN_LICENSE "$stage\licenses\vulkan-loader.txt"
+          $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vsRoot\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "Visual C++ runtime (VC\Redist) not found" }
+          Write-Host "VC++ runtime: $($crt.FullName)"
+          Copy-Item "$($crt.FullName)\*.dll" $stage
           Copy-Item LICENSE "$stage\LICENSE.txt"
           Copy-Item THIRD_PARTY_NOTICES.md $stage
           Copy-Item packaging\windows\THIRD_PARTY_LIBRARIES.txt "$stage\licenses\"
@@ -214,7 +268,7 @@ jobs:
           # Silent install, then check files, Start menu and registration (no default taken).
           Start-Process $out -ArgumentList "/S" -Wait
           $dir = "$env:ProgramFiles\Kinora"
-          foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "missing $f" } }
+          foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "vulkan-1.dll", "vcruntime140.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "missing $f" } }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Kinora.lnk")) { throw "no Start menu entry" }
           if ((Get-ItemProperty HKLM:\Software\RegisteredApplications).Kinora -ne "Software\Kinora\Capabilities") { throw "not registered" }
           if ($null -eq (Get-ItemProperty "HKLM:\Software\Classes\.jpg\OpenWithProgids")."Kinora.Media") { throw ".jpg Open With entry missing" }
@@ -228,6 +282,9 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "installed kinora failed on $file ($($p.ExitCode))" }
           }
           Write-Host "PASS: the installed app opens photo.jxl and photo.heic"
+          # Phase 8: imports check, photos, a video, and (where Windows has no Vulkan loader)
+          # starting without the bundled one.
+          & packaging\windows\test-installed.ps1 -InstallDir $dir -TestData "$PWD\test_data"
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path "$dir\kinora.exe"); $i++) { Start-Sleep 1 }
           if (Test-Path "$dir\kinora.exe") { throw "uninstall left kinora.exe" }
@@ -254,6 +311,7 @@ jobs:
           name: packages-${{ matrix.os }}
           path: |
             target/packages/*.deb
+            target/packages/*.AppImage
             target/packages/*-setup.exe
             target/packages/*.dmg
           if-no-files-found: error
@@ -265,6 +323,128 @@ jobs:
           name: smoke-screenshots
           path: smoke
           if-no-files-found: ignore
+
+  # Phase 8: the installer on Windows Server 2022, which (like PCs without a Vulkan
+  # driver: Basic Display Adapter, VMs, older iGPUs) has no vulkan-1.dll. Installs the
+  # setup.exe built above and runs packaging/windows/test-installed.ps1: imports check,
+  # photos, a video with the bundled loader, and photos + a clean video error without it.
+  # `always()`: run even when another matrix job (e.g. macOS waiting for a runner) did not
+  # finish; it needs only the Windows installer artifact.
+  windows-2022-install:
+    name: Installer on Windows Server 2022 (no Vulkan driver)
+    needs: build-test
+    if: always()
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: packages-windows-latest
+          path: pkg
+      - name: Install, test and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem pkg\*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $dir = "$env:ProgramFiles\Kinora"
+          if (-not (Test-Path "$dir\kinora.exe")) { throw "not installed" }
+          & packaging\windows\test-installed.ps1 -InstallDir $dir -TestData "$PWD\test_data"
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait
+
+  # Phase 8: the Flatpak, built for real with flatpak-builder from packaging/flatpak/.
+  # Runtime, SDK and Rust come from Flathub; libmpv and libheif are built from pinned git
+  # commits (modules in the manifest); the crates are vendored by flatpak-cargo-generator
+  # (pinned commit + SHA-256), so the app itself builds offline as Flathub requires.
+  flatpak:
+    name: Flatpak (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          # librsvg2-common: the SVG loader AppStream compose needs to render our scalable icon.
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils xvfb python3-venv librsvg2-common
+          sudo /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: Third-party licence notices
+        run: cargo xtask licenses
+
+      - name: Vendored crate list (cargo-sources.json)
+        run: |
+          gen="$RUNNER_TEMP/flatpak-cargo-generator.py"
+          # To update, change the commit and the checksum together.
+          curl -fsSL -o "$gen" https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
+          echo "0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380  $gen" | sha256sum --check
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "aiohttp==3.14.5" "tomlkit==0.15.3"
+          "$RUNNER_TEMP/venv/bin/python" -I "$gen" Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+      # Restore and save separately, so the module builds (mpv, libplacebo, libheif …) are
+      # kept even when a later step fails.
+      - name: Restore flatpak-builder downloads and module builds
+        uses: actions/cache/restore@v6
+        with:
+          path: .flatpak-builder
+          key: flatpak-${{ hashFiles('packaging/flatpak/io.github.morabeeh.Kinora.yml', 'Cargo.lock') }}
+          restore-keys: flatpak-
+
+      - name: Build the Flatpak
+        run: |
+          if ! flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo \
+            build-dir packaging/flatpak/io.github.morabeeh.Kinora.yml; then
+            # Show why AppStream compose rejected the metadata, if that's what failed.
+            [ -d build-dir/files ] && appstreamcli compose --print-report=full --prefix=/ \
+              --components=io.github.morabeeh.Kinora --result-root="$RUNNER_TEMP/compose" \
+              --origin=flatpak build-dir/files || true
+            find build-dir/files/share/icons -type f -exec file {} + || true
+            exit 1
+          fi
+          mkdir -p target/packages
+          flatpak build-bundle repo target/packages/kinora.flatpak io.github.morabeeh.Kinora \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          ls -l target/packages/kinora.flatpak
+
+      - name: Save flatpak-builder downloads and module builds
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .flatpak-builder
+          key: flatpak-${{ hashFiles('packaging/flatpak/io.github.morabeeh.Kinora.yml', 'Cargo.lock') }}
+
+      # Installs the bundle and starts the sandboxed app on a virtual X server: draws the
+      # first pixel of a JPEG XL and a HEIC (libheif + libde265 from the bundle) and quits.
+      - name: Install and start-up test the Flatpak
+        run: |
+          flatpak install --user -y --noninteractive target/packages/kinora.flatpak
+          flatpak info --user io.github.morabeeh.Kinora
+          for file in photo.jxl photo.heic; do
+            xvfb-run -a -s "-screen 0 1366x768x24" timeout 120 flatpak run --user \
+              io.github.morabeeh.Kinora --bench-startup --new-window --renderer=software \
+              "$PWD/test_data/images/$file" > flatpak.log 2>&1 || { cat flatpak.log; exit 1; }
+            cat flatpak.log
+            grep -q "BENCH first pixel" flatpak.log || { echo "no first pixel for $file"; exit 1; }
+            ! grep "decode failed" flatpak.log || { echo "$file did not decode"; exit 1; }
+          done
+          echo "PASS: the Flatpak installs, starts and renders JPEG XL and HEIC"
+
+      - name: Upload the Flatpak bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-flatpak
+          path: target/packages/kinora.flatpak
+          if-no-files-found: error
 
   deny:
     name: cargo-deny (licenses, advisories, sources)
