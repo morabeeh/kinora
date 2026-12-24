@@ -296,3 +296,16 @@ Same container (4 vCPU, Mesa llvmpipe, Xvfb 1366×768). Numbers from `xtask/scri
 **Notes.** The preview renders from a screen-sized proxy on its own thread and only the newest state is rendered (`docs/learning/25-latest-wins-worker.md`), so dragging never queues work; the 60 fps goal on Typical is met for sliders on the CPU; with straighten at 1920×1080 it would need the GPU preview (not built; the brief allows the CPU proxy). The 454 MB peak is the whole process: on a real 2 GB Lite PC the viewer's image cache is capped at 200 MB (10 % of RAM), which brings the peak to about 400 MB. Cropped previews are rendered from the proxy, so a strong crop looks softer on screen than in the saved file (the export renders from the full-resolution original). **Binary size:** the open owner decision of Phase 5 (drop FemtoVG on Linux or raise the budget to 35 MB) now covers 1.44 MB.
 
 **Verified in the cloud** (`headless-edit.sh`, 10 checks, Normal and simulated Lite): enter edit (E), crop by dragging a handle, rotate, slider drag, Ctrl+Z/Ctrl+Y, Save a copy (cropped + rotated pixels, EXIF/GPS kept, orientation reset, original byte-identical, no temp files, copy shown), Esc → Save/Discard/Cancel → Discard, rotation-only JPEG saved losslessly, Save over the original (asks first), HEIC original → JPEG copy (Save hidden, note shown), Ctrl+Q with unsaved edits asks first, Discard then quits. **Not verified here:** Cancel during a long export (the library tests cancellation), real GPUs, the owner's photos (camera EXIF, wide-gamut ICC).
+
+## Phase 7 — packaging (2026-12-24, GitHub Actions runners + cloud container)
+
+| Item | Budget | Measured | |
+|---|---|---|---|
+| Release binary, Linux, `cargo build -p kinora_app` (local) | ≤ 32 MB | **33.44 MB** | ❌ |
+| Release binary, Linux, `cargo build --workspace` (CI, what the `.deb` contains) | ≤ 32 MB | **34.42 MB** (34,421,536 B) | ❌ |
+| Release binary, Windows (Skia + software, CI) | ≤ 40 MB | **41.34 MB** (41,337,344 B; Phase 5 state: 39.52 MB) | ❌ 1.34 MB over |
+| `.deb` package (xz) | — | **11.0 MB** (installed 33.7 MB) | |
+
+**Two findings.** (1) A `--workspace` release build is ~1 MB larger than building the app alone (34.41 vs 33.44 MB, reproduced locally); some workspace member unifies extra features into a shared dependency. Phase 8 should find which (or build packages with `-p kinora_app`). (2) Both Linux and Windows are now over their budgets after Phases 5–6 (file actions, edit mode). The decision is the owner's (`docs/HANDOFF-phase8.md` §2): drop FemtoVG on Linux (−1 to −2 MB), software renderer as the Windows default (−10 MB, Phase 1 found it smooth), or raise the budgets.
+
+**Install tests (CI, throw-away machines):** Ubuntu 24.04 installs the `.deb` with `apt` (dependencies resolved), `desktop-file-validate` and `appstreamcli validate` pass (one pedantic note), Kinora is listed for photos and videos in `mimeinfo.cache` (Nemo's "Open With"), the default for `image/jpeg` stays the runner's own, the installed `/usr/bin/kinora` passes the headless smoke test, and `apt remove` leaves nothing. Windows: see the CI run for the silent install/uninstall test of the NSIS installer (libmpv pinned by tag + SHA-256, verified in CI). macOS: `Kinora.app` built and started in CI.
