@@ -116,3 +116,37 @@ memory blow-up; **low** = rare files, wording.
   result, as `kinora_edit/examples/image_info.rs` does) and the usual test-code allows in
   `tests/hostile.rs` and `tests/guard_abort.rs`. One `#[allow(cast_precision_loss, as_conversions)]`
   was removed with `largest_fitting`.
+
+## Upstream bug report for rav1d (for the owner to file)
+
+The guard thread (DEC-02) is a workaround; the real fix belongs in rav1d. Suggested issue
+text for https://github.com/memorysafety/rav1d/issues:
+
+> **Title:** Panic (`Option::unwrap()` on `None`) in `rav1d_submit_frame`'s `on_error` aborts the process on a corrupted AV1 frame
+>
+> **Version:** rav1d 1.1.0 (crates.io, latest release), default features minus asm as pulled in by
+> `avif-decode` 3.0.0; rustc 1.99.0, x86_64 Linux, release build.
+>
+> **What happens:** decoding a corrupted AVIF still image panics at
+> `src/decode.rs:4997:33` — `called Option::unwrap() on a None value`, i.e.
+> `f.frame_hdr.as_ref().unwrap()` inside `fn on_error` in `rav1d_submit_frame`. The panic
+> happens below `dav1d_send_data` (an `extern "C" fn`), so Rust reports "panic in a function
+> that cannot unwind" and **aborts the whole process**. A decoder used by image viewers should
+> return an error (e.g. `EINVAL`) for bad input instead.
+>
+> **Repro:** attached file (333 bytes, SHA-256
+> `a86b285f76b060184336b53a584bc7f329b8ac8453efb4b2928ab8634f67d23d`): a valid 64×48 8-bit
+> AVIF made by `avifenc` 1.0.4 with **one bit flipped**: byte offset 317 (inside the AV1 frame
+> OBU in `mdat`) changed from `0x19` to `0x59`. Decode it with
+> `avif_decode::Decoder::from_avif(&bytes)?.to_image()`, or feed the primary item's OBUs to
+> `dav1d_send_data`. Random single/multi-bit flips of the same file hit the same location in
+> 34 of 600 cases (all flips in bytes 284–328, i.e. frame header/tile data), so it is easy to
+> reach with any fuzzer.
+>
+> **Expected:** `dav1d_send_data`/`dav1d_get_picture` return an error code; no panic. More
+> generally, it would help if the C-ABI entry points caught panics (`catch_unwind`) and
+> returned an error, so that safe-Rust bugs can never abort the host process.
+
+Fixture: `test_data/images/qa/avif-bitflip-rav1d-panic.avif` (CC0, ours — fine to attach).
+When a fixed rav1d is released: update via avif-decode, keep `tests/guard_abort.rs` (it then
+still passes, as an error instead of a parked panic), and consider removing `guard.rs`.
