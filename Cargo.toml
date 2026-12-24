@@ -51,6 +51,8 @@ image-webp = "0.2.4"
 avif-decode = { version = "3.0.0", default-features = false }
 jxl-oxide = "0.12.6"
 libheif-rs = { version = "3.1.0", default-features = false, features = ["v1_17"] }
+# Bounded SVGZ inflation (usvg inflates without a limit); already in the tree via png/usvg.
+flate2 = "1.1.10"
 resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "svgz"] }
 moxcms = "0.8.1"
 kamadak-exif = "0.6.2"

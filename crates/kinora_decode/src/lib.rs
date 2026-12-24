@@ -18,13 +18,15 @@ mod color;
 mod error;
 mod exif_info;
 mod formats;
+mod guard;
+mod isobmff;
 mod pixels;
 mod sniff;
 pub mod viewport;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub use error::DecodeError;
+pub use error::{DecodeError, ReadProblem};
 pub use exif_info::{ExifDetails, ExifSummary, format_gps, read_exif_details, read_exif_summary};
 pub use pixels::{Orientation, RgbaImage};
 pub use sniff::{Format, sniff};
@@ -154,6 +156,24 @@ pub fn embedded_thumbnail(bytes: &[u8]) -> Option<RgbaImage> {
     catch_unwind(AssertUnwindSafe(|| exif_info::embedded_thumbnail(bytes)))
         .ok()
         .flatten()
+}
+
+/// Reads a whole image file. Refuses anything that is not a regular file *before*
+/// opening it: reading a FIFO or a device would block (or never end), and a folder is
+/// not an image. I/O errors become [`DecodeError::Unreadable`], not "damaged".
+///
+/// # Errors
+/// [`DecodeError::Unreadable`] when the file is missing, not readable or not a file.
+pub fn read_file(path: &std::path::Path) -> Result<Vec<u8>, DecodeError> {
+    let meta = std::fs::metadata(path).map_err(|e| DecodeError::from(&e))?;
+    if meta.is_dir() {
+        return Err(DecodeError::Unreadable(ReadProblem::IsDirectory));
+    }
+    if !meta.is_file() {
+        tracing::debug!(path = %path.display(), "not a regular file (FIFO, device…)");
+        return Err(DecodeError::Unreadable(ReadProblem::Other));
+    }
+    std::fs::read(path).map_err(|e| DecodeError::from(&e))
 }
 
 /// Checks that a `width × height` RGBA buffer fits in `max_bytes`.

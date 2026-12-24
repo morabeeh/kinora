@@ -3135,6 +3135,7 @@ version = "0.1.0"
 dependencies = [
  "avif-decode",
  "fast_image_resize",
+ "flate2",
  "image",
  "jpeg-decoder",
  "jxl-oxide",

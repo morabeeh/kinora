@@ -1586,13 +1586,9 @@ fn run_job(path: &Path, kind: JobKind, window: Size, max_bytes: u64) -> JobOutpu
             head.and_then(|bytes| kinora_decode::embedded_thumbnail(&bytes)),
         );
     }
-    let bytes = match std::fs::read(path) {
+    let bytes = match kinora_decode::read_file(path) {
         Ok(bytes) => bytes,
-        Err(err) => {
-            return JobOutput::Decoded(Err(DecodeError::Corrupt(format!(
-                "could not read the file: {err}"
-            ))));
-        }
+        Err(err) => return JobOutput::Decoded(Err(err)),
     };
     let extension = path.extension().and_then(|e| e.to_str());
     let target = (kind == JobKind::Screen).then_some((window.width, window.height));
@@ -1617,6 +1613,10 @@ fn run_job(path: &Path, kind: JobKind, window: Size, max_bytes: u64) -> JobOutpu
 
 fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read as _;
+    // Opening a FIFO blocks until a writer appears: regular files only.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).ok()?;

@@ -267,6 +267,10 @@ fn embedded(path: &Path, px: u32) -> Option<RgbaImage> {
     ) {
         return None;
     }
+    // Opening a FIFO blocks until a writer appears: regular files only.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let mut head = Vec::new();
     std::fs::File::open(path)
         .ok()?
@@ -279,7 +283,7 @@ fn embedded(path: &Path, px: u32) -> Option<RgbaImage> {
 
 /// A small decode (scaled JPEG decoding keeps this cheap for photos).
 fn decoded(path: &Path, px: u32) -> Option<RgbaImage> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = kinora_decode::read_file(path).ok()?;
     let extension = path.extension().and_then(|e| e.to_str());
     let decoded = kinora_decode::decode(
         &kinora_decode::Request::new(&bytes)

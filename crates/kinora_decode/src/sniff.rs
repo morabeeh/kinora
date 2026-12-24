@@ -108,7 +108,7 @@ fn is_ico(bytes: &[u8]) -> bool {
     count > 0 && count < 256 && reserved == 0
 }
 
-fn compatible_brands(bytes: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
+pub(crate) fn compatible_brands(bytes: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
     let size = bytes
         .get(0..4)
         .and_then(|s| <[u8; 4]>::try_from(s).ok())

@@ -16,6 +16,7 @@ heif = ["dep:libheif-rs"]
 avif-decode = { workspace = true }
 kinora_core = { workspace = true }
 fast_image_resize = { workspace = true }
+flate2 = { workspace = true }
 image = { workspace = true }
 jpeg-decoder = { workspace = true }
 jxl-oxide = { workspace = true }
@@ -28,6 +29,12 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+
+# A decoder panic that is parked by `guard` holds std's panic-hook lock, and libtest takes
+# that lock when it exits: this test has its own `main` and exits with `process::exit`.
+[[test]]
+name = "guard_abort"
+harness = false
 
 [lints]
 workspace = true
