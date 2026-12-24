@@ -331,6 +331,13 @@ fn handle_key(
         "c" | "C" if ctrl => with_viewer(viewer::Viewer::copy_image),
         _ if is_key(text, Key::F5) => toggle_slideshow(window),
         _ if is_key(text, Key::Return) && alt => with_viewer(viewer::Viewer::toggle_info),
+        // Enter on the error card = its first button, "Open with…" (UI_SPEC §3.6).
+        _ if is_key(text, Key::Return)
+            && ui.get_state() == ui::CanvasState::Error
+            && ui.get_error_actions() =>
+        {
+            with_viewer(viewer::Viewer::open_with_menu);
+        }
         "0" if ctrl => with_viewer(viewer::Viewer::fit),
         "1" if ctrl => with_viewer(viewer::Viewer::actual_size),
         "+" | "=" => with_viewer(|v| v.zoom_steps(1, None)),

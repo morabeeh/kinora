@@ -274,7 +274,7 @@ The navigation, top bar and filmstrip still work; only the canvas shows the card
 
 - Card: 480 px max width, 24 px padding, radius 8, shadow (Normal) / 1-px border (Lite). Title uses `error` colour; message in plain words from `kinora_decode` errors; the file line is dimmed.
 - Variants by cause (same layout, different icon/title): unsupported format ("Kinora can't show this kind of file"), too large ("This image is too large to open on this PC" — Lite memory budget), file gone ("This file was moved or deleted"), video that mpv couldn't play.
-- Buttons: Open with… (Phase 5; until then hidden) and Show in folder (Phase 5). Focus starts on the first button so Enter works.
+- Buttons: Open with… and Show in folder (Phase 5). Enter opens "Open with…"; Tab reaches both buttons.
 
 ### 3.7 Info panel (I or Alt+Enter)
 

@@ -60,6 +60,7 @@ export component ButtonBase inherits FocusScope {
     in property <bool> checkable;
     in property <bool> tooltip-above;
     in property <bool> on-canvas;        // drawn straight on the dark canvas
+    in property <bool> tooltip: true;    // false where the label is already visible (menu rows)
     in property <length> radius: Theme.radius-small;
     out property <bool> hovered: touch.has-hover;
     out property <bool> pressed: touch.pressed;
@@ -98,7 +99,7 @@ export component ButtonBase inherits FocusScope {
     }
     // Hover → hand our tooltip to the window's single tooltip timer (see `Tip`).
     changed hovered => {
-        if (root.hovered && root.label != "") {
+        if (root.hovered && root.label != "" && root.tooltip) {
             Tip.pending = root.shortcut == "" ? root.label : root.label + " (" + root.shortcut + ")";
             Tip.x = root.absolute-position.x + root.width / 2;
             Tip.top = root.absolute-position.y;
@@ -330,6 +331,7 @@ export struct MenuEntry {
 export component MenuRow inherits ButtonBase {
     in property <MenuEntry> entry;
     in property <image> icon;
+    tooltip: false;
     height: 36px;
     min-width: 0px;
     label: root.entry.label;

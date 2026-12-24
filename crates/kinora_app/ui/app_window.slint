@@ -171,13 +171,6 @@ export component AppWindow inherits Window {
     callback confirmed(bool);                        // delete confirmed; "don't ask again"
     callback confirm-cancelled();
 
-    // The error card's button takes focus (Enter opens "Open with…"); any other canvas
-    // state gives the keyboard back to the viewer.
-    changed state => {
-        if (root.state != CanvasState.error && !root.renaming && !root.settings-open) {
-            scope.focus();
-        }
-    }
     changed width => { root.resized(); }
     changed height => { root.resized(); }
 
@@ -204,6 +197,39 @@ export component AppWindow inherits Window {
     // Gives the keyboard back to the viewer (after the rename field or a dialog closes).
     public function focus-canvas() {
         scope.focus();
+    }
+
+    // Keys while the delete confirmation is open (focus stays in the dialog, UI_SPEC §3.12).
+    property <int> confirm-focus: 2;
+    property <bool> confirm-checked;
+    // A menu row that disappears under the pointer must not leave its tooltip behind.
+    // The focused menu row is destroyed with the menu: give the keyboard back to the viewer.
+    changed menu-open => {
+        Tip.pending = "";
+        Tip.text = "";
+        if (!root.menu-open && !root.renaming && !root.confirm-open && !root.settings-open && !root.shortcuts-open) {
+            scope.focus();
+        }
+    }
+    changed video-menu => {
+        if (root.video-menu == "" && !root.menu-open && !root.renaming && !root.confirm-open && !root.settings-open) {
+            scope.focus();
+        }
+    }
+    changed confirm-open => { root.confirm-focus = 2; root.confirm-checked = false; }
+    function dialog-key(text: string) {
+        if (text == Key.Escape) { root.confirm-cancelled(); return; }
+        if (text == Key.Return || text == " ") {
+            if (root.confirm-focus == 0) { root.confirm-checked = !root.confirm-checked; }
+            else if (root.confirm-focus == 1) { root.confirm-cancelled(); }
+            else { root.confirmed(root.confirm-checked); }
+            return;
+        }
+        if (text == Key.Tab || text == Key.RightArrow || text == Key.DownArrow) {
+            root.confirm-focus = root.confirm-focus >= 2 ? 0 : root.confirm-focus + 1;
+        } else if (text == Key.Backtab || text == Key.LeftArrow || text == Key.UpArrow) {
+            root.confirm-focus = root.confirm-focus <= 0 ? 2 : root.confirm-focus - 1;
+        }
     }
 
     // Pointer moved over the canvas: bring the chrome back (full screen: any move; windowed
@@ -250,6 +276,10 @@ export component AppWindow inherits Window {
 
     scope := FocusScope {
         key-pressed(event) => {
+            if (root.confirm-open) {
+                root.dialog-key(event.text);
+                return accept;
+            }
             if (event.text == Key.Tab) {
                 // Tab moves focus (handled by Slint); show the chrome so focus is visible.
                 root.chrome-shown = true;
@@ -545,6 +575,9 @@ export component AppWindow inherits Window {
             message: root.confirm-message;
             confirm-text: root.confirm-button;
             check-text: @tr("Don't ask again");
+            focused <=> root.confirm-focus;
+            checked <=> root.confirm-checked;
+            key(text) => { root.dialog-key(text); }
             confirm(dont-ask) => { root.confirmed(dont-ask); }
             cancel => { root.confirm-cancelled(); }
         }

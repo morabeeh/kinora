@@ -151,6 +151,14 @@ jobs:
           KINORA_VIDEO_BACKEND=software bash xtask/scripts/headless-video-smoke.sh target/release/kinora test_data smoke/video-software --renderer=software
           KINORA_VIDEO_BACKEND=window bash xtask/scripts/headless-video-smoke.sh target/release/kinora test_data smoke/video-window --renderer=software
 
+      # Phase 5: Open with (fake .desktop apps), Trash + Undo, rename, folder watching,
+      # clipboard, Show in folder and wallpaper, all inside a sandboxed XDG home.
+      - name: Headless file-actions test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked -p kinora_platform --example clipboard_read
+          bash xtask/scripts/headless-file-actions.sh target/release/kinora test_data/images smoke/file-actions target/release/examples/clipboard_read
+
       - name: Upload smoke screenshots
         if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@v7
