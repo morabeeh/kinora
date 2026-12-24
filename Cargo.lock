@@ -3126,6 +3126,13 @@ dependencies = [
 [[package]]
 name = "kinora_edit"
 version = "0.1.0"
+dependencies = [
+ "kinora_core",
+ "kinora_decode",
+ "proptest",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "kinora_platform"
