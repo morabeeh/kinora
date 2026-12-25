@@ -48,7 +48,14 @@ jobs:
 
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
-        run: brew install libheif nasm pkgconf mpv
+        # Intel images: a Python that brew builds as a dependency can fail to link over
+        # files already in /usr/local ("Could not symlink bin/idle3.15"); link with
+        # --overwrite and retry once.
+        run: |
+          if ! brew install libheif nasm pkgconf mpv; then
+            for f in $(brew list --formula); do brew link --overwrite "$f" > /dev/null 2>&1 || true; done
+            brew install libheif nasm pkgconf mpv
+          fi
 
       - name: Install NASM (Windows)
         if: runner.os == 'Windows'
@@ -97,6 +104,34 @@ jobs:
           Pop-Location
           echo "KINORA_MPV_DIR=$dir" >> $env:GITHUB_ENV
           echo "$dir" >> $env:GITHUB_PATH
+
+# Same pinned loader as ci.yml (Phase 8, PKG-VULKAN); keep the two in step.
+      - name: Build the Vulkan loader (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          # Pinned (Phase 8). To update, change the tag and both commits together.
+          $tag = "v1.4.372"
+          $commits = @{ headers = "b32b336a4e540ca06c830c48deee337b6f5bca20"; loader = "624db06fcf3e47160a13aa9651601dc0f147c0dd" }
+          $vk = "$env:RUNNER_TEMP\vulkan"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Headers.git "$vk\headers"
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/Vulkan-Loader.git "$vk\loader"
+          foreach ($name in $commits.Keys) {
+            $head = git -C "$vk\$name" rev-parse HEAD
+            if ($head -ne $commits[$name]) { throw "Vulkan-$name $tag is at $head, expected $($commits[$name])" }
+          }
+          cmake -S "$vk\headers" -B "$vk\headers-build" -DCMAKE_INSTALL_PREFIX="$vk\prefix"
+          cmake --install "$vk\headers-build"
+          cmake -S "$vk\loader" -B "$vk\loader-build" -A x64 -DCMAKE_PREFIX_PATH="$vk\prefix" -DBUILD_TESTS=OFF
+          cmake --build "$vk\loader-build" --config Release --parallel
+          $dll = Get-ChildItem "$vk\loader-build" -Recurse -Filter vulkan-1.dll | Select-Object -First 1
+          if (-not $dll) { throw "vulkan-1.dll was not built" }
+          Get-Item $dll.FullName | Format-List Name, Length, VersionInfo
+          echo "KINORA_VULKAN_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
+          echo "KINORA_VULKAN_LICENSE=$vk\loader\LICENSE.txt" >> $env:GITHUB_ENV
+          # Tests load libmpv directly: put the loader on PATH (windows-2022 has none).
+          echo "$(Split-Path $dll.FullName)" >> $env:GITHUB_PATH
 
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
@@ -166,6 +201,12 @@ jobs:
           Copy-Item target\release\kinora.exe $stage
           Copy-Item "$env:KINORA_MPV_DIR\libmpv-2.dll" $stage
           Copy-Item C:\vcpkg\installed\x64-windows\bin\*.dll $stage
+          Copy-Item $env:KINORA_VULKAN_DLL $stage
+          Copy-Item $env:KINORA_VULKAN_LICENSE "$stage\licenses\vulkan-loader.txt"
+          $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vsRoot\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "Visual C++ runtime (VC\Redist) not found" }
+          Copy-Item "$($crt.FullName)\*.dll" $stage
           Copy-Item LICENSE "$stage\LICENSE.txt"
           # The licence notices need cargo-about; a placeholder is enough for this test.
           Set-Content "$stage\THIRD_PARTY_NOTICES.md" "QA matrix build: notices not generated"
@@ -179,11 +220,11 @@ jobs:
           & $makensis /V2 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUT=$out" kinora.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           Pop-Location
-          $env:PATH = ($env:PATH -split ';' | ? { $_ -notmatch 'vcpkg|mpv' }) -join ';'
+          $env:PATH = ($env:PATH -split ';' | ? { $_ -notmatch 'vcpkg|mpv|vulkan' }) -join ';'
           $dir = "$env:ProgramFiles\Kinora"
           for ($round = 1; $round -le 2; $round++) {
             Start-Process $out -ArgumentList "/S" -Wait
-            foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "round $round : missing $f" } }
+            foreach ($f in "kinora.exe", "libmpv-2.dll", "heif.dll", "vulkan-1.dll", "vcruntime140.dll", "uninstall.exe") { if (-not (Test-Path "$dir\$f")) { throw "round $round : missing $f" } }
             if ((Get-ItemProperty HKLM:\Software\RegisteredApplications).Kinora -ne "Software\Kinora\Capabilities") { throw "round $round : not registered" }
             foreach ($file in "images\photo.jxl", "images\photo.heic", "images\photo.avif") {
               foreach ($r in @(), @("--renderer=software")) {

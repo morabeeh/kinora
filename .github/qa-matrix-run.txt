@@ -1,2 +1,2 @@
-Thu Dec 24 14:23:31 UTC 2026
+Thu Dec 24 19:08:02 UTC 2026
 QA matrix run request — edit this file to start .github/workflows/qa-matrix.yml on claude/qa-hardening.
