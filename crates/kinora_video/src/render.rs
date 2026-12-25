@@ -7,6 +7,7 @@
 
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use crate::VideoError;
@@ -169,6 +170,7 @@ impl SoftwareOutput {
             wake: Condvar::new(),
         });
         let handle = player.handle();
+        let rotation = player.rotation();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let thread = {
             let shared = Arc::clone(&shared);
@@ -194,7 +196,7 @@ impl SoftwareOutput {
                     match created {
                         Ok(context) => {
                             let _ = ready_tx.send(Ok(()));
-                            software_loop(&context, &shared, &on_frame);
+                            software_loop(&context, &shared, &rotation, &on_frame);
                         }
                         Err(err) => {
                             let _ = ready_tx.send(Err(err));
@@ -216,8 +218,9 @@ impl SoftwareOutput {
         }
     }
 
-    /// The video's display size (from [`crate::Property::Width`] / `Height`). The render
-    /// thread may not ask mpv itself: `render.h` forbids normal libmpv calls there.
+    /// The video's display size, after rotation (from [`crate::Property::Width`] /
+    /// `Height`). The render thread may not ask mpv itself: `render.h` forbids normal
+    /// libmpv calls there.
     pub fn set_video_size(&self, width: u32, height: u32) {
         self.shared.poke(|s| s.video = (width, height));
     }
@@ -237,8 +240,13 @@ impl Drop for SoftwareOutput {
     }
 }
 
-fn software_loop(context: &RenderContext, shared: &Shared, on_frame: &dyn Fn(VideoFrame)) {
-    let mut last_size = (0, 0);
+fn software_loop(
+    context: &RenderContext,
+    shared: &Shared,
+    rotation: &AtomicU32,
+    on_frame: &dyn Fn(VideoFrame),
+) {
+    let mut last = ((0, 0), 0);
     let mut buffer: Vec<u32> = Vec::new();
     loop {
         let (area, video) = {
@@ -259,12 +267,20 @@ fn software_loop(context: &RenderContext, shared: &Shared, on_frame: &dyn Fn(Vid
         if video.0 == 0 || video.1 == 0 || area.0 == 0 || area.1 == 0 {
             continue;
         }
-        let size = fit_within(video, area, SOFTWARE_MAX);
-        if !new_frame && size == last_size {
+        // mpv renders unrotated (`video-rotate=no`, see `startup_options`); the copy into
+        // the frame turns it.
+        let degrees = rotation.load(Ordering::SeqCst);
+        let shown = fit_within(video, area, SOFTWARE_MAX);
+        if !new_frame && (shown, degrees) == last {
             continue;
         }
-        last_size = size;
-        if let Some(frame) = render_software(context, size, &mut buffer) {
+        last = (shown, degrees);
+        let rendered = if degrees % 180 == 90 {
+            (shown.1, shown.0)
+        } else {
+            shown
+        };
+        if let Some(frame) = render_software(context, rendered, degrees, &mut buffer) {
             on_frame(frame);
         }
     }
@@ -273,6 +289,7 @@ fn software_loop(context: &RenderContext, shared: &Shared, on_frame: &dyn Fn(Vid
 fn render_software(
     context: &RenderContext,
     (width, height): (u32, u32),
+    degrees: u32,
     buffer: &mut Vec<u32>,
 ) -> Option<VideoFrame> {
     // Stride: 4 bytes per pixel, rounded up to 64 bytes as `render.h` recommends.
@@ -313,19 +330,54 @@ fn render_software(
         tracing::warn!(code, "software video render failed");
         return None;
     }
+    Some(to_rgba(buffer, stride_bytes / 4, (width, height), degrees))
+}
+
+/// Copies mpv's `rgb0` picture of `size` (rows `stride` words apart) into a packed RGBA
+/// frame, rotated clockwise by `degrees` (0, 90, 180 or 270).
+fn to_rgba(buffer: &[u32], stride: usize, size: (u32, u32), degrees: u32) -> VideoFrame {
+    // "rgb0": red at the lowest address, 4th byte undefined.
+    let rgba_of = |pixel: u32| {
+        let [red, green, blue, _] = pixel.to_ne_bytes();
+        [red, green, blue, 255]
+    };
+    let (cols, rows) = (
+        usize::try_from(size.0).unwrap_or(0),
+        usize::try_from(size.1).unwrap_or(0),
+    );
     let mut rgba = Vec::with_capacity(cols * rows * 4);
-    for line in buffer.chunks_exact(stride_bytes / 4).take(rows) {
-        for pixel in line.iter().take(cols) {
-            // "rgb0": red at the lowest address, 4th byte undefined.
-            let [red, green, blue, _] = pixel.to_ne_bytes();
-            rgba.extend_from_slice(&[red, green, blue, 255]);
+    if degrees == 0 {
+        for line in buffer.chunks_exact(stride.max(1)).take(rows) {
+            for pixel in line.iter().take(cols) {
+                rgba.extend_from_slice(&rgba_of(*pixel));
+            }
+        }
+        return VideoFrame {
+            width: size.0,
+            height: size.1,
+            rgba,
+        };
+    }
+    let quarter = degrees % 180 == 90;
+    let (out_w, out_h) = if quarter { (rows, cols) } else { (cols, rows) };
+    for y in 0..out_h {
+        for x in 0..out_w {
+            // The source pixel that lands at (x, y) after turning clockwise.
+            let (col, row) = match degrees {
+                90 => (y, rows - 1 - x),
+                180 => (cols - 1 - x, rows - 1 - y),
+                _ => (cols - 1 - y, x), // 270
+            };
+            let pixel = buffer.get(row * stride + col).copied().unwrap_or(0);
+            rgba.extend_from_slice(&rgba_of(pixel));
         }
     }
-    Some(VideoFrame {
+    let (width, height) = if quarter { (size.1, size.0) } else { size };
+    VideoFrame {
         width,
         height,
         rgba,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -351,5 +403,48 @@ mod tests {
             (270, 480)
         );
         assert_eq!(fit_within((0, 0), (10, 10), SOFTWARE_MAX), (1, 1));
+    }
+
+    /// A 3×2 picture with stride 4: pixel value = 10 * row + col (+1, so 0 means "outside").
+    fn picture() -> Vec<u32> {
+        let mut buffer = vec![0xEE; 8];
+        for row in 0..2 {
+            for col in 0..3 {
+                buffer[row * 4 + col] = u32::try_from(10 * row + col + 1).unwrap();
+            }
+        }
+        buffer
+    }
+
+    /// The red channel of each pixel, row by row (our test values fit in it on
+    /// little-endian; on big-endian the test reads the same byte order mpv writes).
+    fn reds(frame: &VideoFrame) -> Vec<u32> {
+        frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, _]| u32::from_ne_bytes([r, g, b, 0]))
+            .collect()
+    }
+
+    #[test]
+    fn frames_are_turned_clockwise_while_copied() {
+        let buffer = picture();
+        let frame = to_rgba(&buffer, 4, (3, 2), 0);
+        assert_eq!((frame.width, frame.height), (3, 2));
+        assert_eq!(reds(&frame), [1, 2, 3, 11, 12, 13]);
+        assert!(frame.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        // 90° clockwise: the bottom-left pixel goes to the top-left.
+        let frame = to_rgba(&buffer, 4, (3, 2), 90);
+        assert_eq!((frame.width, frame.height), (2, 3));
+        assert_eq!(reds(&frame), [11, 1, 12, 2, 13, 3]);
+        let frame = to_rgba(&buffer, 4, (3, 2), 180);
+        assert_eq!((frame.width, frame.height), (3, 2));
+        assert_eq!(reds(&frame), [13, 12, 11, 3, 2, 1]);
+        // 270°: the top-right pixel goes to the top-left.
+        let frame = to_rgba(&buffer, 4, (3, 2), 270);
+        assert_eq!((frame.width, frame.height), (2, 3));
+        assert_eq!(reds(&frame), [3, 13, 2, 12, 1, 11]);
     }
 }

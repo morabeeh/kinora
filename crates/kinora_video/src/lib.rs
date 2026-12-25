@@ -19,7 +19,7 @@ mod window;
 pub use error::VideoError;
 pub use gl::{GlOutput, GlUpdate};
 pub use player::{
-    EndReason, Event, Player, PlayerOptions, Property, Track, TrackKind, VideoOutput,
+    EndReason, Event, FileId, Player, PlayerOptions, Property, Track, TrackKind, VideoOutput,
 };
 pub use process::prepare_environment;
 pub use render::{SOFTWARE_MAX, SoftwareOutput, VideoFrame, fit_within};

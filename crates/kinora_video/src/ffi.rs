@@ -83,6 +83,11 @@ pub struct MpvEventProperty {
 }
 
 #[repr(C)]
+pub struct MpvEventStartFile {
+    pub playlist_entry_id: i64,
+}
+
+#[repr(C)]
 pub struct MpvEventEndFile {
     pub reason: c_int,
     pub error: c_int,
@@ -145,6 +150,7 @@ unsafe extern "C" {
         name: *const c_char,
         format: c_int,
     ) -> c_int;
+    pub fn mpv_unobserve_property(ctx: *mut MpvHandle, registered_reply_userdata: u64) -> c_int;
     pub fn mpv_request_log_messages(ctx: *mut MpvHandle, min_level: *const c_char) -> c_int;
     pub fn mpv_wait_event(ctx: *mut MpvHandle, timeout: f64) -> *mut MpvEvent;
     pub fn mpv_wakeup(ctx: *mut MpvHandle);

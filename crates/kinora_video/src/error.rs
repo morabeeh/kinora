@@ -39,6 +39,9 @@ pub enum VideoError {
         /// mpv's error text.
         message: String,
     },
+    /// A file path that can't be given to mpv.
+    #[error("file path: {0}")]
+    Path(String),
     /// A string contained a NUL byte (cannot be passed to C).
     #[error("text contains a NUL byte")]
     Nul,

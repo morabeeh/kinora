@@ -25,7 +25,7 @@ fn player() -> (Player, Receiver<Event>) {
         volume: 50.0,
         software_scaler: false,
     };
-    let player = Player::new(&options, move |e| {
+    let player = Player::new(&options, move |_, e| {
         let _ = tx.send(e);
     })
     .expect("libmpv starts");
@@ -47,7 +47,7 @@ fn wait<T>(rx: &Receiver<Event>, mut pick: impl FnMut(&Event) -> Option<T>) -> T
 #[test]
 fn loads_reports_duration_and_tracks_including_external_subtitles() {
     let (player, rx) = player();
-    player.load(&videos().join("clip.mp4")).unwrap();
+    player.load(&videos().join("clip.mp4"), false).unwrap();
     wait(&rx, |e| (*e == Event::FileLoaded).then_some(()));
     let duration = wait(&rx, |e| match e {
         Event::Property(Property::Duration(Some(d))) => Some(*d),
@@ -72,7 +72,7 @@ fn loads_reports_duration_and_tracks_including_external_subtitles() {
 #[test]
 fn embedded_tracks_carry_language_and_selection() {
     let (player, rx) = player();
-    player.load(&videos().join("clip-hevc.mkv")).unwrap();
+    player.load(&videos().join("clip-hevc.mkv"), false).unwrap();
     wait(&rx, |e| (*e == Event::FileLoaded).then_some(()));
     let tracks = player.tracks();
     let audio = tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap();
@@ -92,7 +92,7 @@ fn embedded_tracks_carry_language_and_selection() {
 #[test]
 fn seek_pause_and_end_of_file() {
     let (player, rx) = player();
-    player.load(&videos().join("clip.mp4")).unwrap();
+    player.load(&videos().join("clip.mp4"), false).unwrap();
     wait(&rx, |e| (*e == Event::PlaybackRestart).then_some(()));
     player.set("pause", "yes").unwrap();
     wait(&rx, |e| {
@@ -127,7 +127,7 @@ fn broken_and_missing_files_end_with_an_error_and_the_player_survives() {
     .unwrap();
     let (player, rx) = player();
     for path in [garbage, dir.join("missing.mkv")] {
-        player.load(&path).unwrap();
+        player.load(&path, false).unwrap();
         let reason = wait(&rx, |e| match e {
             Event::EndFile(r) => Some(r.clone()),
             _ => None,
@@ -138,11 +138,13 @@ fn broken_and_missing_files_end_with_an_error_and_the_player_survives() {
         );
     }
     // Still usable afterwards; a truncated file must not hang or crash either.
-    player.load(&videos().join("truncated-clip.mp4")).unwrap();
+    player
+        .load(&videos().join("truncated-clip.mp4"), false)
+        .unwrap();
     wait(&rx, |e| {
         matches!(e, Event::FileLoaded | Event::EndFile(_)).then_some(())
     });
-    player.load(&videos().join("clip.mp4")).unwrap();
+    player.load(&videos().join("clip.mp4"), false).unwrap();
     wait(&rx, |e| (*e == Event::FileLoaded).then_some(()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -170,7 +172,7 @@ fn hardening_options_are_in_effect() {
 #[test]
 fn dropping_while_playing_returns_promptly() {
     let (player, rx) = player();
-    player.load(&videos().join("clip.mp4")).unwrap();
+    player.load(&videos().join("clip.mp4"), false).unwrap();
     wait(&rx, |e| (*e == Event::PlaybackRestart).then_some(()));
     let started = Instant::now();
     drop(player);
@@ -195,7 +197,10 @@ fn files_that_point_at_the_network_are_not_followed() {
                 "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-VERSION:3\n#EXTINF:2.0,\n{url}/seg.ts\n#EXT-X-ENDLIST\n"
             ),
         ),
-        ("m3u.mkv", format!("#EXTM3U\n#EXTINF:1,x\n{url}/entry.mp4\n")),
+        (
+            "m3u.mkv",
+            format!("#EXTM3U\n#EXTINF:1,x\n{url}/entry.mp4\n"),
+        ),
         ("edl.mkv", format!("# mpv EDL v0\n{url}/edl.mp4,0,1\n")),
         (
             "concat.mp4",
@@ -217,7 +222,7 @@ fn files_that_point_at_the_network_are_not_followed() {
     for (name, body) in &files {
         let path = dir.join(name);
         std::fs::write(&path, body).unwrap();
-        player.load(&path).unwrap();
+        player.load(&path, false).unwrap();
         wait(&rx, |e| matches!(e, Event::EndFile(_)).then_some(()));
     }
     // Give a late fetch a moment, then check that nobody knocked.
@@ -225,4 +230,55 @@ fn files_that_point_at_the_network_are_not_followed() {
     let knocked = listener.accept().is_ok();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!knocked, "libmpv connected to {url}");
+}
+
+/// QA VID-STALE / VID-PROPS / VID-AUTOPLAY: switching straight from one finished video to
+/// another of the same size. Every event names its file; the new file gets its size and
+/// end flag reported again although the values equal the previous file's; and it plays
+/// although the previous one paused itself at its end.
+#[test]
+fn events_name_their_file_and_each_file_reports_its_own_values() {
+    let (tx, rx) = channel();
+    let options = PlayerOptions {
+        output: VideoOutput::Null,
+        hardware_decoding: false,
+        lite: false,
+        volume: 0.0,
+        software_scaler: false,
+    };
+    let player = Player::new(&options, move |id, e| {
+        let _ = tx.send((id, e));
+    })
+    .unwrap();
+    player.set("speed", "4").unwrap();
+    let mut previous = None;
+    for round in 0..6 {
+        let id = player.load(&videos().join("clip.mp4"), false).unwrap();
+        assert_ne!(Some(id), previous, "each load has its own id");
+        let (mut width, mut eof, mut paused) = (None, false, false);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !eof {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let (from, event) = rx.recv_timeout(left).unwrap_or_else(|_| {
+                panic!("round {round}: no end of file (width {width:?}, paused {paused})")
+            });
+            if from != id {
+                // The previous file (or the idle player before the first one).
+                continue;
+            }
+            match event {
+                Event::Property(Property::Width(Some(w))) => width = Some(w),
+                Event::Property(Property::EofReached(true)) => eof = true,
+                Event::Property(Property::Pause(true)) if !eof => paused = true,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            width,
+            Some(160),
+            "round {round}: the size is reported for every file"
+        );
+        assert!(!paused, "round {round}: paused before the end");
+        previous = Some(id);
+    }
 }

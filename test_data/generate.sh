@@ -30,3 +30,5 @@ ffmpeg -v error -y -f lavfi -i "testsrc2=size=160x90:rate=25" -f lavfi -i "sine=
   -i clip.srt -t 2 -map 0:v -map 1:a -map 2:s -c:v libx265 -x265-params log-level=error -preset veryfast \
   -pix_fmt yuv420p -c:a aac -b:a 32k -c:s srt -metadata:s:a:0 language=eng clip-hevc.mkv
 head -c "$(( $(stat -c %s clip.mp4) / 3 ))" clip.mp4 > truncated-clip.mp4
+# The clip with a 90° display matrix (QA VID-ROTATE-ABORT: backend C aborted on these).
+ffmpeg -v error -y -display_rotation 90 -i clip.mp4 -an -c copy -t 1 clip-rotated-90.mp4

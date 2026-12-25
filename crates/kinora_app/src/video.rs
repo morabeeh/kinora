@@ -13,8 +13,8 @@ use kinora_core::video::{
     speed_label,
 };
 use kinora_video::{
-    Area, ChildWindow, EndReason, Event, GlOutput, ParentWindow, Player, PlayerOptions, Property,
-    SoftwareOutput, Track, TrackKind, VideoError, VideoFrame, VideoOutput,
+    Area, ChildWindow, EndReason, Event, FileId, GlOutput, ParentWindow, Player, PlayerOptions,
+    Property, SoftwareOutput, Track, TrackKind, VideoError, VideoFrame, VideoOutput,
 };
 use slint::{ComponentHandle as _, Model as _, ModelRc, SharedPixelBuffer, VecModel};
 
@@ -169,6 +169,9 @@ pub struct Video {
     cores: usize,
     /// Counts files shown, so late timers for an earlier file do nothing.
     generation: u64,
+    /// The file mpv is playing for us: events of any other file (the previous one, or a
+    /// player dropped by a backend fallback) arrive late and are ignored (QA VID-STALE).
+    file: Option<FileId>,
     /// Waits for the native window (B) or the GL context (A) before the first load.
     parent_retries: u32,
     /// Last `sub-margin-y` sent to mpv (`UI_SPEC.md` D5), to avoid repeating it.
@@ -238,6 +241,7 @@ impl Video {
             lite: ui.lite,
             cores: ui.cores,
             generation: 0,
+            file: None,
             parent_retries: 0,
             sub_margin: None,
         }
@@ -298,6 +302,7 @@ impl Video {
         }
         ACTIVE.set(true);
         self.generation = self.generation.wrapping_add(1);
+        self.file = None;
         self.current = Some(path.to_path_buf());
         self.ready = false;
         self.hint = Hint::None;
@@ -331,6 +336,7 @@ impl Video {
         self.log_stats();
         ACTIVE.set(false);
         self.current = None;
+        self.file = None;
         self.ready = false;
         if let Some(active) = self.active.as_mut() {
             if let Err(err) = active.player.stop() {
@@ -374,12 +380,12 @@ impl Video {
         }
         let autoplay = self.settings.autoplay;
         let player = Rc::clone(&active.player);
-        if let Err(err) = player
-            .set("pause", if autoplay { "no" } else { "yes" })
-            .and_then(|()| player.load(&path))
-        {
-            tracing::warn!(%err, "video load failed");
-            Self::show_error(&err.to_string());
+        match player.load(&path, !autoplay) {
+            Ok(file) => self.file = Some(file),
+            Err(err) => {
+                tracing::warn!(%err, "video load failed");
+                Self::show_error(&err.to_string());
+            }
         }
         self.layout();
     }
@@ -420,9 +426,9 @@ impl Video {
     }
 
     fn try_backend(&mut self, backend: Backend) -> Result<Option<Active>, VideoError> {
-        let events = |e: Event| {
+        let events = |file: FileId, e: Event| {
             let _ = slint::invoke_from_event_loop(move || {
-                with_viewer(move |v| v.video_mut().on_event(e));
+                with_viewer(move |v| v.video_mut().on_event(file, e));
             });
         };
         match backend {
@@ -531,6 +537,7 @@ impl Video {
     }
 
     fn drop_backend(&mut self) {
+        self.file = None;
         // Order matters: outputs (render contexts, child window) before the player.
         GL.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
@@ -616,7 +623,11 @@ impl Video {
         self.push_ui();
     }
 
-    fn on_event(&mut self, event: Event) {
+    fn on_event(&mut self, file: FileId, event: Event) {
+        if self.file != Some(file) {
+            tracing::trace!(?event, "event of an earlier file ignored");
+            return;
+        }
         match event {
             Event::FileLoaded => {
                 self.loaded_at = Some(Instant::now());
@@ -632,7 +643,7 @@ impl Video {
                 );
             }
             Event::Property(p) => self.on_property(p),
-            Event::Shutdown => self.active = None,
+            Event::Shutdown => self.drop_backend(),
             _ => {}
         }
         self.push_ui();
@@ -1067,11 +1078,8 @@ impl Video {
         let at = clock(self.playback.time.unwrap_or(0.0)).replace(':', "-");
         let target = unique_path(&dir, &format!("{stem} frame {at}"), "png");
         let temp = dir.join(format!(".{stem}.kinora-frame.tmp.png"));
-        let Some(temp_text) = temp.to_str() else {
-            return;
-        };
         let saved = player
-            .command(&["screenshot-to-file", temp_text, "video"])
+            .screenshot_to(&temp)
             .map_err(|e| e.to_string())
             .and_then(|()| std::fs::rename(&temp, &target).map_err(|e| e.to_string()));
         let message = match saved {

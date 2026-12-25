@@ -13,7 +13,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::VideoError;
 use crate::ffi;
@@ -67,7 +67,9 @@ pub struct PlayerOptions {
     pub lite: bool,
     /// Initial volume, 0–100.
     pub volume: f64,
-    /// The software render path (backend C) also wants a cheap swscale.
+    /// Backend C (mpv's software renderer): a cheap swscale, and rotation done by
+    /// [`crate::SoftwareOutput`] instead of mpv, because libmpv 0.37's software renderer
+    /// aborts the process on videos rotated by 90° or 270° (QA VID-ROTATE-ABORT).
     pub software_scaler: bool,
 }
 
@@ -113,14 +115,26 @@ pub enum Property {
     DecoderDrops(i64),
     /// Hardware decoder in use (`None` = CPU decoding).
     HwDec(Option<String>),
-    /// Displayed video width in pixels.
+    /// Displayed video width in pixels (after rotation).
     Width(Option<i64>),
-    /// Displayed video height in pixels.
+    /// Displayed video height in pixels (after rotation).
     Height(Option<i64>),
     /// Selected audio track id.
     Audio(Option<String>),
     /// Selected subtitle track id.
     Subtitle(Option<String>),
+}
+
+/// The file an [`Event`] belongs to: which player, and which `loadfile` of it.
+///
+/// Events reach the UI thread later than mpv sends them, so after a quick switch to the
+/// next file (or to another player after a backend fallback) events of the previous one
+/// still arrive. Compare with the id [`Player::load`] returned and drop the others
+/// (QA VID-STALE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FileId {
+    player: u64,
+    entry: i64,
 }
 
 /// Something happened in the player. Delivered on the event thread.
@@ -201,7 +215,15 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("dheight", ffi::FORMAT_INT64),
     ("aid", ffi::FORMAT_STRING),
     ("sid", ffi::FORMAT_STRING),
+    // Only used inside this crate (backend C rotates the picture itself).
+    (ROTATION, ffi::FORMAT_INT64),
 ];
+
+/// The rotation the file asks for (clockwise degrees), independent of `video-rotate`.
+const ROTATION: &str = "current-tracks/video/demux-rotation";
+
+/// Gives every player its own number for [`FileId`].
+static NEXT_PLAYER: AtomicU64 = AtomicU64::new(1);
 
 const OPTIONAL_SCRIPT_SWITCHES: &[&str] = &[
     "load-osd-console",
@@ -217,6 +239,9 @@ pub struct Player {
     handle: Arc<Handle>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    serial: u64,
+    /// Backend C: the clockwise rotation [`crate::SoftwareOutput`] applies (0 otherwise).
+    rotation: Arc<AtomicU32>,
 }
 
 impl std::fmt::Debug for Player {
@@ -250,13 +275,13 @@ unsafe fn owned(ptr: *const c_char) -> Option<String> {
 
 impl Player {
     /// Creates and initializes libmpv with Kinora's hardening options, then starts the
-    /// event thread that calls `on_event`.
+    /// event thread that calls `on_event` with each event and the file it belongs to.
     ///
     /// # Errors
     /// When libmpv can't be created, is too old, or rejects an option.
     pub fn new(
         options: &PlayerOptions,
-        on_event: impl Fn(Event) + Send + 'static,
+        on_event: impl Fn(FileId, Event) + Send + 'static,
     ) -> Result<Self, VideoError> {
         // SAFETY: no preconditions.
         let api = unsafe { ffi::mpv_client_api_version() };
@@ -289,30 +314,44 @@ impl Player {
         let level = c"warn";
         // SAFETY: valid handle and a static C string.
         unsafe { ffi::mpv_request_log_messages(handle.raw(), level.as_ptr()) };
-        for (id, (name, format)) in (1_u64..).zip(OBSERVED) {
-            let name = CString::new(*name)?;
-            // SAFETY: valid handle; mpv copies the name.
-            unsafe { ffi::mpv_observe_property(handle.raw(), id, name.as_ptr(), *format) };
-        }
+        observe_all(&handle, false);
 
         let stop = Arc::new(AtomicBool::new(false));
+        let serial = NEXT_PLAYER.fetch_add(1, Ordering::Relaxed);
+        let rotation = Arc::new(AtomicU32::new(0));
         let thread = {
             let handle = Arc::clone(&handle);
             let stop = Arc::clone(&stop);
+            let state = EventState {
+                serial,
+                software: options.software_scaler,
+                rotation: Arc::clone(&rotation),
+                entry: 0,
+                size: (None, None),
+                degrees: 0,
+            };
             std::thread::Builder::new()
                 .name("mpv-events".into())
-                .spawn(move || event_loop(&handle, &stop, &on_event))
+                .spawn(move || event_loop(&handle, &stop, state, &on_event))
                 .map_err(|e| VideoError::Init(e.to_string()))?
         };
         Ok(Self {
             handle,
             stop,
             thread: Some(thread),
+            serial,
+            rotation,
         })
     }
 
     pub(crate) fn handle(&self) -> Arc<Handle> {
         Arc::clone(&self.handle)
+    }
+
+    /// Backend C: the clockwise rotation of the current video, kept up to date by the
+    /// event thread.
+    pub(crate) fn rotation(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.rotation)
     }
 
     /// Runs an mpv command such as `["seek", "10", "relative"]`.
@@ -324,30 +363,68 @@ impl Player {
             .iter()
             .map(|a| CString::new(*a))
             .collect::<Result<_, _>>()?;
-        let mut pointers: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
+        self.command_c(&owned)
+    }
+
+    fn command_c(&self, args: &[CString]) -> Result<(), VideoError> {
+        let mut pointers: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
         pointers.push(std::ptr::null());
         // SAFETY: NULL-terminated array of valid C strings that outlive the call.
         let code = unsafe { ffi::mpv_command(self.handle.raw(), pointers.as_mut_ptr()) };
         if code < 0 {
             return Err(VideoError::Command {
-                command: args.first().copied().unwrap_or_default().to_owned(),
+                command: args
+                    .first()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                 message: error_text(code),
             });
         }
         Ok(())
     }
 
-    /// Opens a local file (replacing the current one).
+    /// Opens a local file (replacing the current one), paused or playing. Returns the id
+    /// its events carry.
+    ///
+    /// `pause` is set before the file is loaded (a paused file never makes a sound) and
+    /// again after: with `keep-open`, a file that has just ended pauses itself once more
+    /// while it is being replaced, so a playing load sometimes started paused (QA
+    /// VID-AUTOPLAY, 1 run in 3).
     ///
     /// # Errors
-    /// When the path isn't valid UTF-8 or mpv rejects it.
-    pub fn load(&self, path: &Path) -> Result<(), VideoError> {
-        let path = std::path::absolute(path).map_err(|e| VideoError::Command {
-            command: "loadfile".into(),
-            message: e.to_string(),
-        })?;
-        let text = path.to_str().ok_or(VideoError::Nul)?;
-        self.command(&["loadfile", text, "replace"])
+    /// When the path can't be given to mpv (on Windows: not Unicode) or mpv rejects it.
+    pub fn load(&self, path: &Path, paused: bool) -> Result<FileId, VideoError> {
+        let pause = if paused { "yes" } else { "no" };
+        self.set("pause", pause)?;
+        self.command_c(&[
+            c"loadfile".to_owned(),
+            path_arg(path)?,
+            c"replace".to_owned(),
+        ])?;
+        // `replace` leaves exactly this file in the playlist.
+        let entry = self
+            .get_i64("playlist/0/id")
+            .ok_or_else(|| VideoError::Property {
+                name: "playlist/0/id".into(),
+                message: "missing after loadfile".into(),
+            })?;
+        self.set("pause", pause)?;
+        Ok(FileId {
+            player: self.serial,
+            entry,
+        })
+    }
+
+    /// Saves the current video frame (without subtitles) to `path` as PNG.
+    ///
+    /// # Errors
+    /// When the path can't be given to mpv or mpv can't write the file.
+    pub fn screenshot_to(&self, path: &Path) -> Result<(), VideoError> {
+        self.command_c(&[
+            c"screenshot-to-file".to_owned(),
+            path_arg(path)?,
+            c"video".to_owned(),
+        ])
     }
 
     /// Stops playback and unloads the file.
@@ -464,6 +541,43 @@ impl Drop for Player {
     }
 }
 
+/// A path as mpv's command argument: absolute (a relative name like `http:x.mp4` must not
+/// look like a URL). Unix file names are bytes and need not be UTF-8 (QA VID-NONUTF8: such
+/// a video could not be played); mpv takes them as they are. Windows names must be Unicode.
+fn path_arg(path: &Path) -> Result<CString, VideoError> {
+    let path = std::path::absolute(path).map_err(|e| VideoError::Path(e.to_string()))?;
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt as _;
+        path.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let bytes = path
+        .to_str()
+        .ok_or_else(|| VideoError::Path(format!("{} is not Unicode", path.display())))?
+        .as_bytes()
+        .to_vec();
+    Ok(CString::new(bytes)?)
+}
+
+/// Registers every property in [`OBSERVED`] (again, with `again`). Observing a property
+/// anew makes mpv send its current value, which `START_FILE` needs: mpv only reports
+/// changes, so a value equal to the previous file's (same size, both at the end) was never
+/// sent for the new file (QA VID-PROPS).
+fn observe_all(handle: &Handle, again: bool) {
+    for (id, (name, format)) in (1_u64..).zip(OBSERVED) {
+        let Ok(name) = CString::new(*name) else {
+            continue;
+        };
+        if again {
+            // SAFETY: valid handle; removes the observer registered with this id.
+            unsafe { ffi::mpv_unobserve_property(handle.raw(), id) };
+        }
+        // SAFETY: valid handle; mpv copies the name.
+        unsafe { ffi::mpv_observe_property(handle.raw(), id, name.as_ptr(), *format) };
+    }
+}
+
 fn set_option(handle: &Handle, name: &str, value: &str) -> Result<(), VideoError> {
     let c_name = CString::new(name)?;
     let c_value = CString::new(value)?;
@@ -561,11 +675,68 @@ fn startup_options(options: &PlayerOptions) -> Vec<(&'static str, String)> {
     if options.software_scaler {
         list.push(("sws-fast", "yes".into()));
         list.push(("sws-scaler", "fast-bilinear".into()));
+        // libmpv 0.37's software renderer fails an assertion (`mp_image_crop`) and aborts
+        // the whole process on a video rotated by 90° or 270° (QA VID-ROTATE-ABORT);
+        // `SoftwareOutput` rotates while it copies the frame instead.
+        list.push(("video-rotate", "no".into()));
     }
     list
 }
 
-fn event_loop(handle: &Handle, stop: &AtomicBool, on_event: &dyn Fn(Event)) {
+/// What the event thread keeps between events.
+struct EventState {
+    serial: u64,
+    software: bool,
+    rotation: Arc<AtomicU32>,
+    /// Playlist entry of the file that started last.
+    entry: i64,
+    /// Backend C: mpv's (unrotated) size and the file's rotation.
+    size: (Option<i64>, Option<i64>),
+    degrees: u32,
+}
+
+impl EventState {
+    fn id(&self, entry: i64) -> FileId {
+        FileId {
+            player: self.serial,
+            entry,
+        }
+    }
+
+    /// Backend C: mpv doesn't rotate, so report the size the picture is shown at.
+    fn displayed_size(&self, on_event: &dyn Fn(FileId, Event)) {
+        let (width, height) = displayed(self.size, self.degrees);
+        let id = self.id(self.entry);
+        on_event(id, Event::Property(Property::Width(width)));
+        on_event(id, Event::Property(Property::Height(height)));
+    }
+}
+
+/// The displayed size of a picture of `size` rotated clockwise by `degrees`.
+fn displayed(size: (Option<i64>, Option<i64>), degrees: u32) -> (Option<i64>, Option<i64>) {
+    if degrees % 180 == 90 {
+        (size.1, size.0)
+    } else {
+        size
+    }
+}
+
+/// Normalises mpv's rotation to 0, 90, 180 or 270 (other angles: none).
+fn quarter_turns(degrees: Option<i64>) -> u32 {
+    match degrees.map(|d| d.rem_euclid(360)) {
+        Some(90) => 90,
+        Some(180) => 180,
+        Some(270) => 270,
+        _ => 0,
+    }
+}
+
+fn event_loop(
+    handle: &Handle,
+    stop: &AtomicBool,
+    mut state: EventState,
+    on_event: &dyn Fn(FileId, Event),
+) {
     loop {
         // SAFETY: only this thread waits on the handle; the returned event stays valid
         // until the next mpv_wait_event call, and we copy everything out before that.
@@ -575,25 +746,68 @@ fn event_loop(handle: &Handle, stop: &AtomicBool, on_event: &dyn Fn(Event)) {
         }
         let converted = match event.event_id {
             ffi::EVENT_SHUTDOWN => {
-                on_event(Event::Shutdown);
+                on_event(state.id(state.entry), Event::Shutdown);
                 return;
             }
             ffi::EVENT_LOG_MESSAGE => {
                 log_message(event);
                 None
             }
-            ffi::EVENT_START_FILE => Some(Event::StartFile),
+            ffi::EVENT_START_FILE => {
+                if let Some(entry) = start_entry(event) {
+                    state.entry = entry;
+                }
+                observe_all(handle, true);
+                Some(Event::StartFile)
+            }
             ffi::EVENT_FILE_LOADED => Some(Event::FileLoaded),
             ffi::EVENT_PLAYBACK_RESTART => Some(Event::PlaybackRestart),
             ffi::EVENT_VIDEO_RECONFIG => Some(Event::VideoReconfig),
-            ffi::EVENT_END_FILE => Some(Event::EndFile(end_reason(event))),
-            ffi::EVENT_PROPERTY_CHANGE => property(event).map(Event::Property),
+            ffi::EVENT_END_FILE => {
+                // Tagged with the file that ended, which may not be the last one started.
+                let (reason, entry) = end_reason(event);
+                on_event(
+                    state.id(entry.unwrap_or(state.entry)),
+                    Event::EndFile(reason),
+                );
+                None
+            }
+            ffi::EVENT_PROPERTY_CHANGE => match property(event) {
+                Some(Observed::Rotation(degrees)) => {
+                    if state.software {
+                        state.degrees = quarter_turns(degrees);
+                        state.rotation.store(state.degrees, Ordering::SeqCst);
+                        state.displayed_size(on_event);
+                    }
+                    None
+                }
+                Some(Observed::Plain(Property::Width(w))) if state.software => {
+                    state.size.0 = w;
+                    state.displayed_size(on_event);
+                    None
+                }
+                Some(Observed::Plain(Property::Height(h))) if state.software => {
+                    state.size.1 = h;
+                    state.displayed_size(on_event);
+                    None
+                }
+                Some(Observed::Plain(p)) => Some(Event::Property(p)),
+                None => None,
+            },
             _ => None,
         };
         if let Some(e) = converted {
-            on_event(e);
+            on_event(state.id(state.entry), e);
         }
     }
+}
+
+fn start_entry(event: &ffi::MpvEvent) -> Option<i64> {
+    if event.data.is_null() {
+        return None;
+    }
+    // SAFETY: for EVENT_START_FILE, data points to an mpv_event_start_file.
+    Some(unsafe { &*event.data.cast::<ffi::MpvEventStartFile>() }.playlist_entry_id)
 }
 
 fn log_message(event: &ffi::MpvEvent) {
@@ -607,21 +821,29 @@ fn log_message(event: &ffi::MpvEvent) {
     tracing::warn!(target: "mpv", prefix = prefix.unwrap_or_default(), "{}", text.unwrap_or_default().trim_end());
 }
 
-fn end_reason(event: &ffi::MpvEvent) -> EndReason {
+/// Why the file ended, and its playlist entry.
+fn end_reason(event: &ffi::MpvEvent) -> (EndReason, Option<i64>) {
     if event.data.is_null() {
-        return EndReason::Stopped;
+        return (EndReason::Stopped, None);
     }
     // SAFETY: for EVENT_END_FILE, data points to an mpv_event_end_file.
     let end = unsafe { &*event.data.cast::<ffi::MpvEventEndFile>() };
-    match end.reason {
+    let reason = match end.reason {
         ffi::END_FILE_REASON_EOF => EndReason::Eof,
         ffi::END_FILE_REASON_QUIT => EndReason::Quit,
         ffi::END_FILE_REASON_ERROR => EndReason::Error(error_text(end.error)),
         _ => EndReason::Stopped, // END_FILE_REASON_STOP, REDIRECT, future reasons
-    }
+    };
+    (reason, Some(end.playlist_entry_id))
 }
 
-fn property(event: &ffi::MpvEvent) -> Option<Property> {
+/// A watched property: one for the app, or one this crate uses itself.
+enum Observed {
+    Plain(Property),
+    Rotation(Option<i64>),
+}
+
+fn property(event: &ffi::MpvEvent) -> Option<Observed> {
     if event.data.is_null() {
         return None;
     }
@@ -641,7 +863,10 @@ fn property(event: &ffi::MpvEvent) -> Option<Property> {
     // `reply_userdata` is the 1-based index into OBSERVED.
     let index = usize::try_from(event.reply_userdata.checked_sub(1)?).ok()?;
     let (name, _) = OBSERVED.get(index)?;
-    Some(match *name {
+    if *name == ROTATION {
+        return Some(Observed::Rotation(int()));
+    }
+    Some(Observed::Plain(match *name {
         "time-pos" => Property::TimePos(double()),
         "duration" => Property::Duration(double()),
         "pause" => Property::Pause(flag()),
@@ -660,5 +885,47 @@ fn property(event: &ffi::MpvEvent) -> Option<Property> {
         "aid" => Property::Audio(string().filter(|s| s != "no")),
         "sid" => Property::Subtitle(string().filter(|s| s != "no")),
         _ => return None,
-    })
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_is_normalised_to_quarter_turns() {
+        assert_eq!(quarter_turns(None), 0);
+        assert_eq!(quarter_turns(Some(90)), 90);
+        assert_eq!(quarter_turns(Some(-90)), 270);
+        assert_eq!(quarter_turns(Some(450)), 90);
+        assert_eq!(quarter_turns(Some(45)), 0);
+    }
+
+    #[test]
+    fn quarter_turns_swap_the_displayed_size() {
+        let size = (Some(640), Some(360));
+        assert_eq!(displayed(size, 0), size);
+        assert_eq!(displayed(size, 180), size);
+        assert_eq!(displayed(size, 90), (Some(360), Some(640)));
+        assert_eq!(displayed(size, 270), (Some(360), Some(640)));
+        assert_eq!(displayed((None, Some(3)), 90), (Some(3), None));
+    }
+
+    #[test]
+    fn software_players_leave_rotation_to_kinora() {
+        let options = |software| PlayerOptions {
+            output: VideoOutput::RenderApi,
+            hardware_decoding: false,
+            lite: false,
+            volume: 100.0,
+            software_scaler: software,
+        };
+        let rotate = |software| {
+            startup_options(&options(software))
+                .into_iter()
+                .any(|(k, v)| k == "video-rotate" && v == "no")
+        };
+        assert!(rotate(true));
+        assert!(!rotate(false));
+    }
 }
