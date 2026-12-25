@@ -10,7 +10,7 @@
 # Env: PERF_RUNS (5), KINORA_XVFB_DISPLAY (96), PERF_COLD=1 to also measure a cold start
 #      (drops the page cache: needs root, as in the cloud container).
 # Prints one line per metric; raw logs stay in <out>.
-set -euo pipefail
+set -uo pipefail  # no -e: one empty measurement must not end the run
 BIN=$(realpath "$1"); DATA=$(realpath "$2"); OUT=$(realpath -m "$3"); MODE=${4:-typical}
 RUNS=${PERF_RUNS:-5}
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -99,18 +99,18 @@ awk '{print $2 / 1024}' "$OUT/one.txt" | stats "peak RSS (VmHWM), one 12 MP imag
 awk -v hz="$(getconf CLK_TCK)" '{print 100 * $3 / hz / 10}' "$OUT/one.txt" | stats "idle CPU over 10 s (100 = one core)" "%"
 for i in 1 2 3; do clean "$OUT/one$i.log" | grep -o 'kind=[A-Za-z]* target=[^ ]* w=[0-9]* h=[0-9]*' || true; done | sort | uniq -c | sed 's/^/  decodes: /'
 
-# 3. Next/previous: preloaded (Right every 0.7 s) and not preloaded (4 presses 15 ms apart:
-#    the last one is beyond the preload window on both tiers).
+# 3. Next/previous: preloaded (Right every 0.7 s), and not preloaded (a fresh start, then
+#    End: the last of 60 photos is outside every preload window).
 start "$OUT/f60/p01.jpg" "$OUT/nav.log"
 for _ in $(seq 1 25); do xdotool key Right; sleep 0.7; done
-xdotool key Home; sleep 1.5
-for _ in $(seq 1 8); do
-  xdotool key Right; sleep 0.015; xdotool key Right; sleep 0.015; xdotool key Right; sleep 0.015
-  xdotool key Right; sleep 1.2
-done
 stop
 clean "$OUT/nav.log" | grep 'navigation → pixel' | grep 'cached=true' | grep -oE 'us=[0-9]+' | cut -d= -f2 | awk '{print $1 / 1000}' | stats "next/prev, preloaded" ms
-clean "$OUT/nav.log" | grep 'navigation → pixel' | grep 'cached=false' | grep -oE 'us=[0-9]+' | cut -d= -f2 | awk '{print $1 / 1000}' | stats "next/prev, not preloaded 12 MP" ms
+for i in $(seq 1 "$RUNS"); do
+  start "$OUT/f60/p01.jpg" "$OUT/jump$i.log"
+  xdotool key End; sleep 2
+  stop
+  clean "$OUT/jump$i.log" | grep 'navigation → pixel' | grep 'cached=false' | grep -oE 'us=[0-9]+' | cut -d= -f2 | awk '{print $1 / 1000}'
+done | stats "next/prev, not preloaded 12 MP" ms
 
 # 4. Folder of 10,000 files: list ready.
 for i in $(seq 1 "$RUNS"); do
