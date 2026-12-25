@@ -702,9 +702,14 @@ impl Video {
         };
         let facts = VideoFacts {
             codec: active.player.get_string("video-format").unwrap_or_default(),
+            // The short side is the resolution class: a portrait 1080×1920 phone video is
+            // 1080p, not "beyond 1080" (QA VID-STUTTER-PORTRAIT), and a 16×4096 strip
+            // is tiny.
             height: self
                 .playback
-                .height
+                .width
+                .zip(self.playback.height)
+                .map(|(w, h)| w.min(h))
                 .and_then(|h| u32::try_from(h).ok())
                 .unwrap_or(0),
             hardware_decoding: self.playback.hwdec.is_some(),
@@ -760,6 +765,7 @@ impl Video {
             Property::Width(w) => {
                 p.width = w;
                 self.video_size_changed();
+                self.check_stutter();
             }
             Property::Height(h) => {
                 p.height = h;

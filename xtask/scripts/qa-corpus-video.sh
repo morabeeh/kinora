@@ -2,9 +2,58 @@
 # Generates the hostile VIDEO CORPUS for QA (docs/qa/review-video.md). Nothing is committed:
 # every file is made here from ffmpeg test sources, so the corpus can be rebuilt anywhere.
 # Usage: qa-corpus-video.sh <output dir> [--big]
-#   --big also makes the slow ones (8K, 16385×16 wide strip, 1000 tracks).
+#   --big also makes the slow ones (8K, 16385×16 wide strip, 300 tracks).
 # Needs ffmpeg with libx264, libx265, libvpx-vp9 and libsvtav1 (Ubuntu 24.04 has them).
 # Each file name says what it is; a file ffmpeg can't make is skipped with a note.
+#
+# Play mode (Linux, Xvfb + xdotool + ImageMagick):
+#   qa-corpus-video.sh play <kinora binary> <corpus dir> <out dir> <texture|window|software> [rounds]
+# opens the corpus folder in Kinora with that backend, steps through every file (screenshot
+# and RSS per file), then switches quickly through it `rounds` times (default 3) and quits.
+# Fails on a crash, a hang (no quit on Ctrl+Q) or a panic in the log.
+if [ "${1:-}" = "play" ]; then
+  set -euo pipefail
+  BIN=$2; CORPUS=$3; OUT=$4; BACKEND=$5; ROUNDS=${6:-3}
+  mkdir -p "$OUT"
+  DISPLAY_NUM=:${KINORA_XVFB_DISPLAY:-97}
+  Xvfb "$DISPLAY_NUM" -screen 0 1366x768x24 -nolisten tcp &
+  XVFB=$!
+  trap 'kill $XVFB 2>/dev/null || true' EXIT
+  sleep 1
+  export DISPLAY=$DISPLAY_NUM KINORA_VIDEO_BACKEND=$BACKEND KINORA_CONFIG_DIR="$OUT/config"
+  rm -rf "$KINORA_CONFIG_DIR"
+  ARGS=()
+  # Backend A needs the GL renderer: Normal tier, hardware renderer (llvmpipe here).
+  if [ "$BACKEND" = texture ]; then export KINORA_LITE_MODE=false; ARGS+=(--renderer=hardware); fi
+  FIRST=$(find "$CORPUS" -maxdepth 1 -type f -name '*.png' | sort | head -1)
+  [ -n "$FIRST" ] || { convert -size 64x64 xc:gray "$CORPUS/000-start.png"; FIRST="$CORPUS/000-start.png"; }
+  "$BIN" --new-window "${ARGS[@]}" "$FIRST" > "$OUT/kinora.log" 2>&1 &
+  APP=$!
+  sleep 4
+  WIN=$(xdotool search --sync --name Kinora | head -1)
+  xdotool windowfocus --sync "$WIN" 2>/dev/null || true
+  rss() { awk '/VmRSS/ {print int($2 / 1024)}' "/proc/$APP/status" 2>/dev/null || echo dead; }
+  alive() { kill -0 $APP 2>/dev/null || { echo "CRASH: kinora exited at $1"; tail -40 "$OUT/kinora.log"; exit 1; }; }
+  COUNT=$(find "$CORPUS" -maxdepth 1 -type f | wc -l)
+  echo "step rss_mib" > "$OUT/rss.txt"
+  for i in $(seq 1 "$COUNT"); do
+    xdotool key Right; sleep 1.5
+    alive "step $i"
+    import -window root -resize 50% "$OUT/$(printf %03d "$i").png"
+    echo "$i $(rss)" >> "$OUT/rss.txt"
+  done
+  for r in $(seq 1 "$ROUNDS"); do
+    for i in $(seq 1 "$COUNT"); do xdotool key Left; sleep 0.08; done
+    alive "fast round $r"
+    echo "fast$r $(rss)" >> "$OUT/rss.txt"
+  done
+  sleep 2; import -window root -resize 50% "$OUT/zz-after-fast.png"
+  xdotool key ctrl+q; sleep 3
+  if kill -0 $APP 2>/dev/null; then echo "HANG: kinora did not quit on Ctrl+Q"; kill -9 $APP; exit 1; fi
+  if grep -q "panicked" "$OUT/kinora.log"; then echo "PANIC in log"; grep -m3 panicked "$OUT/kinora.log"; exit 1; fi
+  echo "play $BACKEND: $COUNT files, first frames $(grep -c 'video first frame' "$OUT/kinora.log"), failed $(grep -c 'video failed' "$OUT/kinora.log"), rss $(head -2 "$OUT/rss.txt" | tail -1 | cut -d' ' -f2) -> $(tail -1 "$OUT/rss.txt" | cut -d' ' -f2) MiB"
+  exit 0
+fi
 set -uo pipefail
 OUT=${1:?output dir}; BIG=${2:-}
 mkdir -p "$OUT"

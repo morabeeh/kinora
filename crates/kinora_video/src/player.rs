@@ -327,6 +327,7 @@ impl Player {
                 software: options.software_scaler,
                 rotation: Arc::clone(&rotation),
                 entry: 0,
+                fresh: true,
                 size: (None, None),
                 degrees: 0,
             };
@@ -561,9 +562,9 @@ fn path_arg(path: &Path) -> Result<CString, VideoError> {
 }
 
 /// Registers every property in [`OBSERVED`] (again, with `again`). Observing a property
-/// anew makes mpv send its current value, which `START_FILE` needs: mpv only reports
-/// changes, so a value equal to the previous file's (same size, both at the end) was never
-/// sent for the new file (QA VID-PROPS).
+/// anew makes mpv send its current value, which each file needs once it plays: mpv only
+/// reports changes, so a value equal to the previous file's (same size, both at the end)
+/// was never sent for the new file (QA VID-PROPS).
 fn observe_all(handle: &Handle, again: bool) {
     for (id, (name, format)) in (1_u64..).zip(OBSERVED) {
         let Ok(name) = CString::new(*name) else {
@@ -690,6 +691,8 @@ struct EventState {
     rotation: Arc<AtomicU32>,
     /// Playlist entry of the file that started last.
     entry: i64,
+    /// The properties were observed anew since that file's first playback restart.
+    fresh: bool,
     /// Backend C: mpv's (unrotated) size and the file's rotation.
     size: (Option<i64>, Option<i64>),
     degrees: u32,
@@ -701,6 +704,28 @@ impl EventState {
             player: self.serial,
             entry,
         }
+    }
+
+    /// mpv's width (`horizontal`) or height changed. Reported only once the file has
+    /// restarted (before, it can still be the previous file's size), and for backend C as
+    /// the displayed dimension after rotation. Only that one: the other may be older.
+    fn size_changed(&mut self, horizontal: bool, value: Option<i64>, emit: &dyn Fn(FileId, Event)) {
+        if horizontal {
+            self.size.0 = value;
+        } else {
+            self.size.1 = value;
+        }
+        if !self.fresh {
+            return;
+        }
+        let turned = self.software && self.degrees % 180 == 90;
+        let shown_horizontal = horizontal != turned;
+        let property = if shown_horizontal {
+            Property::Width(value)
+        } else {
+            Property::Height(value)
+        };
+        emit(self.id(self.entry), Event::Property(property));
     }
 
     /// Backend C: mpv doesn't rotate, so report the size the picture is shown at.
@@ -757,11 +782,19 @@ fn event_loop(
                 if let Some(entry) = start_entry(event) {
                     state.entry = entry;
                 }
-                observe_all(handle, true);
+                state.fresh = false;
                 Some(Event::StartFile)
             }
             ffi::EVENT_FILE_LOADED => Some(Event::FileLoaded),
-            ffi::EVENT_PLAYBACK_RESTART => Some(Event::PlaybackRestart),
+            ffi::EVENT_PLAYBACK_RESTART => {
+                // Not at START_FILE: then mpv still reports the previous file's size
+                // (a 16×4096 strip's height on the next video showed its stutter hint).
+                if !state.fresh {
+                    state.fresh = true;
+                    observe_all(handle, true);
+                }
+                Some(Event::PlaybackRestart)
+            }
             ffi::EVENT_VIDEO_RECONFIG => Some(Event::VideoReconfig),
             ffi::EVENT_END_FILE => {
                 // Tagged with the file that ended, which may not be the last one started.
@@ -777,18 +810,18 @@ fn event_loop(
                     if state.software {
                         state.degrees = quarter_turns(degrees);
                         state.rotation.store(state.degrees, Ordering::SeqCst);
-                        state.displayed_size(on_event);
+                        if state.fresh {
+                            state.displayed_size(on_event);
+                        }
                     }
                     None
                 }
-                Some(Observed::Plain(Property::Width(w))) if state.software => {
-                    state.size.0 = w;
-                    state.displayed_size(on_event);
+                Some(Observed::Plain(Property::Width(w))) => {
+                    state.size_changed(true, w, on_event);
                     None
                 }
-                Some(Observed::Plain(Property::Height(h))) if state.software => {
-                    state.size.1 = h;
-                    state.displayed_size(on_event);
+                Some(Observed::Plain(Property::Height(h))) => {
+                    state.size_changed(false, h, on_event);
                     None
                 }
                 Some(Observed::Plain(p)) => Some(Event::Property(p)),

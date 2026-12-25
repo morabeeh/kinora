@@ -94,6 +94,9 @@ fn play(rig: &Rig, path: &std::path::Path, timeout: Duration) -> String {
         let Ok(event) = rig.rx.recv_timeout(left) else {
             break;
         };
+        if std::env::var_os("CORPUS_TRACE").is_some() {
+            println!("  {:>5} ms {event:?}", start.elapsed().as_millis());
+        }
         match event {
             Event::Property(Property::Width(Some(w))) => {
                 size = Some((w, size.map_or(0, |s: (i64, i64)| s.1)));

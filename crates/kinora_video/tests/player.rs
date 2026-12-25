@@ -282,3 +282,53 @@ fn events_name_their_file_and_each_file_reports_its_own_values() {
         previous = Some(id);
     }
 }
+
+/// QA VID-PROPS: right after a switch mpv still reports the previous video's size; such
+/// values used to reach the app tagged with the new file (a tall strip's height gave the
+/// next video a "may stutter" hint). Every size of the new file must be its own.
+#[test]
+fn a_new_file_never_reports_the_previous_files_size() {
+    let (tx, rx) = channel();
+    let options = PlayerOptions {
+        output: VideoOutput::Null,
+        hardware_decoding: false,
+        lite: false,
+        volume: 0.0,
+        software_scaler: false,
+    };
+    let player = Player::new(&options, move |id, e| {
+        let _ = tx.send((id, e));
+    })
+    .unwrap();
+    player.set("speed", "4").unwrap();
+    for round in 0..4 {
+        // 160×90, then the same clip rotated: 90×160.
+        for (name, size) in [("clip.mp4", (160, 90)), ("clip-rotated-90.mp4", (90, 160))] {
+            let id = player.load(&videos().join(name), false).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let (mut width, mut height) = (None, None);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let (from, event) = rx
+                    .recv_timeout(left)
+                    .unwrap_or_else(|_| panic!("round {round} {name}: {width:?}×{height:?}"));
+                if from != id {
+                    continue;
+                }
+                match event {
+                    Event::Property(Property::Width(Some(w))) => {
+                        assert_eq!(w, size.0, "round {round} {name}: width");
+                        width = Some(w);
+                    }
+                    Event::Property(Property::Height(Some(h))) => {
+                        assert_eq!(h, size.1, "round {round} {name}: height");
+                        height = Some(h);
+                    }
+                    Event::Property(Property::EofReached(true)) => break,
+                    _ => {}
+                }
+            }
+            assert_eq!((width, height), (Some(size.0), Some(size.1)), "{name}");
+        }
+    }
+}
