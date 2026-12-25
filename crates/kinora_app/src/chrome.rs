@@ -39,6 +39,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("I, Alt+Enter", "Info panel"),
             ("F11", "Full screen"),
             ("F5", "Slideshow"),
+            ("Space", "Pause / continue the slideshow"),
             ("Esc", "Close / leave full screen"),
             ("Ctrl+O", "Open a file"),
             ("Ctrl+,", "Settings"),

@@ -466,7 +466,7 @@ impl Viewer {
                 let current = self.folder.current().cloned();
                 folder.replace_items(items);
                 if let Some(current) = current {
-                    match folder.position_of(&current.path) {
+                    match find_listed(&folder, &current.path, cfg!(windows)) {
                         Some(index) => {
                             let _ = folder.navigate(Nav::To(index));
                         }
@@ -514,9 +514,9 @@ impl Viewer {
                 self.show_current();
             }
             NavOutcome::AtEnd => self.toast(if matches!(nav, Nav::Previous) {
-                "This is the first item in the folder"
+                chrome::tr("This is the first item in the folder")
             } else {
-                "End of folder"
+                chrome::tr("End of folder")
             }),
             NavOutcome::Unchanged => {}
         }
@@ -703,7 +703,9 @@ impl Viewer {
                 tracing::info!(path = %path.display(), %error, "decode failed");
                 if kind == JobKind::Full {
                     if is_current {
-                        self.toast("This image is too large to show at full resolution on this PC");
+                        self.toast(chrome::tr(
+                            "This image is too large to show at full resolution on this PC",
+                        ));
                     }
                     return;
                 }
@@ -1154,9 +1156,9 @@ impl Viewer {
         if bytes > self.budgets.max_full_decode_bytes {
             if !self.reduced_note_shown {
                 self.reduced_note_shown = true;
-                self.toast(
+                self.toast(chrome::tr(
                     "Showing a reduced version: this image is too large for this PC's memory",
-                );
+                ));
             }
             return;
         }
@@ -1528,7 +1530,23 @@ impl Viewer {
         if let Some(ui) = self.ui() {
             ui.set_chrome_shown(false);
         }
-        self.toast(chrome::tr("Slideshow · F5 or Esc to stop"));
+        self.toast(chrome::tr("Slideshow · Space to pause · Esc to stop"));
+        true
+    }
+
+    /// Space during a slideshow pauses / continues it (`UI_SPEC.md` §3.13; it only paused an
+    /// animated image before — UX-05). `false` when no slideshow runs.
+    pub fn toggle_slideshow_pause(&mut self) -> bool {
+        let Some(show) = &self.slideshow else {
+            return false;
+        };
+        if show.timer.running() {
+            show.timer.stop();
+            self.toast(chrome::tr("Slideshow paused · Space to continue"));
+        } else {
+            show.timer.restart();
+            self.toast(chrome::tr("Slideshow · Space to pause · Esc to stop"));
+        }
         true
     }
 
@@ -1603,6 +1621,22 @@ impl Viewer {
     }
 }
 
+/// Where `path` is in the list. With `case_insensitive` (Windows) a name that differs only
+/// in case is the same file: a file opened as `c:\photos\img.jpg` while the scan lists
+/// `C:\Photos\IMG.JPG` was inserted a second time (QA, suspected by CORE design note 5).
+fn find_listed(folder: &FolderModel, path: &Path, case_insensitive: bool) -> Option<usize> {
+    folder.position_of(path).or_else(|| {
+        if !case_insensitive {
+            return None;
+        }
+        let key = path.to_string_lossy().to_lowercase();
+        folder
+            .items()
+            .iter()
+            .position(|i| i.path.to_string_lossy().to_lowercase() == key)
+    })
+}
+
 /// The pixels of animation frame `index` (the still image when there are no frames).
 fn frame_of(decoded: &Decoded, index: usize) -> &RgbaImage {
     decoded
@@ -1670,4 +1704,40 @@ fn read_head(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes).ok()?;
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(path: &str) -> MediaItem {
+        MediaItem {
+            name: Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: PathBuf::from(path),
+            kind: MediaKind::Image,
+            size: 0,
+            modified: None,
+            taken: None,
+        }
+    }
+
+    #[test]
+    fn opened_path_matching_the_scan_only_by_case_is_found_on_windows_rules() {
+        let folder = FolderModel::new(
+            vec![item("C:/Photos/A.jpg"), item("C:/Photos/IMG.JPG")],
+            kinora_core::folder::SortOrder::default(),
+            None,
+        );
+        let opened = Path::new("c:/photos/img.jpg");
+        assert_eq!(find_listed(&folder, opened, true), Some(1));
+        // Case-sensitive file systems: a different file.
+        assert_eq!(find_listed(&folder, opened, false), None);
+        assert_eq!(
+            find_listed(&folder, Path::new("C:/Photos/A.jpg"), false),
+            Some(0)
+        );
+    }
 }

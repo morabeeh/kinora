@@ -364,7 +364,9 @@ fn handle_key(
         "f" | "F" if !ctrl => with_viewer(viewer::Viewer::toggle_filmstrip),
         "i" | "I" if !ctrl => with_viewer(viewer::Viewer::toggle_info),
         " " => with_viewer(|v| {
-            let _ = v.toggle_animation();
+            if !v.toggle_slideshow_pause() {
+                let _ = v.toggle_animation();
+            }
         }),
         "," => with_viewer(|v| {
             let _ = v.frame_step(false);
