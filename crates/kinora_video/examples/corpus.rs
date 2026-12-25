@@ -96,7 +96,7 @@ fn play(rig: &Rig, path: &std::path::Path, timeout: Duration) -> String {
         };
         match event {
             Event::Property(Property::Width(Some(w))) => {
-                size = Some((w, size.map_or(0, |s: (i64, i64)| s.1)))
+                size = Some((w, size.map_or(0, |s: (i64, i64)| s.1)));
             }
             Event::Property(Property::Height(Some(h))) => {
                 let w = size.map_or(0, |s| s.0);
