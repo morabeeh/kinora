@@ -26,7 +26,7 @@ use slint::ComponentHandle as _;
 use crate::chrome;
 use crate::film::Film;
 use crate::frame;
-use crate::jobs::{Tagged, Tracker};
+use crate::jobs::{MemoryBudget, Tagged, Tracker};
 use crate::ui::{AppWindow, CanvasState, Theme};
 use crate::video::{self, Video};
 
@@ -115,6 +115,8 @@ pub struct Viewer {
     cache: ByteLru<PathBuf, Arc<Decoded>>,
     errors: HashMap<PathBuf, DecodeError>,
     pending: Tracker<JobKey>,
+    /// Memory shared by all decodes running at the same time (DEC-26).
+    memory: MemoryBudget,
     shown: Shown,
     view: View,
     turns: QuarterTurns,
@@ -234,7 +236,9 @@ pub fn install(
         },
     )?;
     window.global::<Theme>().set_lite(lite);
-    let film = Film::new(lite, if lite { 32 << 20 } else { 64 << 20 })?;
+    // Every decode running at once shares this (DEC-26): RAM/2 with the usual RAM/3 cap.
+    let memory = MemoryBudget::new(budgets.max_full_decode_bytes.saturating_mul(3) / 2);
+    let film = Film::new(lite, if lite { 32 << 20 } else { 64 << 20 }, memory.clone())?;
     window.set_film_items(film.model());
     window.set_shortcut_groups(chrome::shortcut_groups());
     window.set_filmstrip_on(settings.filmstrip);
@@ -257,6 +261,7 @@ pub fn install(
         cache: ByteLru::new(budgets.image_cache_bytes),
         errors: HashMap::new(),
         pending: Tracker::default(),
+        memory,
         shown: Shown::Nothing,
         view: View::Fit,
         turns: QuarterTurns::None,
@@ -622,10 +627,29 @@ impl Viewer {
             return;
         };
         let window = self.full_window_size();
-        let max_bytes = self.budgets.max_full_decode_bytes;
+        // The item on screen may use the whole per-decode cap; neighbours half of it.
+        let cap = self.budgets.max_full_decode_bytes;
+        let want = if priority == 0 { cap } else { cap / 2 };
+        let memory = self.memory.clone();
         self.pool.submit(tagged, priority, move || {
             started.mark();
-            run_job(&path, kind, window, max_bytes)
+            if kind == JobKind::Thumbnail {
+                // Reads 256 KB and decodes a small embedded JPEG: no reservation needed.
+                return run_job(&path, kind, window, cap);
+            }
+            let reserved = memory.reserve(want, DECODE_FLOOR_BYTES);
+            let output = run_job(&path, kind, window, reserved.bytes());
+            // Too large only because other decodes held part of the budget: wait until
+            // this one fits, then try again (header parsing made the first try cheap).
+            if let JobOutput::Decoded(Err(DecodeError::TooLarge { width, height })) = &output {
+                let needed = u64::from(*width) * u64::from(*height) * 4;
+                if reserved.bytes() < want && needed <= want {
+                    drop(reserved);
+                    let reserved = memory.reserve(want, needed);
+                    return run_job(&path, kind, window, reserved.bytes());
+                }
+            }
+            output
         });
     }
 
@@ -1587,6 +1611,9 @@ fn frame_of(decoded: &Decoded, index: usize) -> &RgbaImage {
         .and_then(|f| f.get(index))
         .map_or(&decoded.image, |f| &f.image)
 }
+
+/// A decode waits for the shared budget while less than this is free (16 MP of RGBA).
+pub const DECODE_FLOOR_BYTES: u64 = 64 << 20;
 
 /// Only formats that usually carry an EXIF thumbnail are worth a thumbnail job.
 fn wants_thumbnail(path: &Path) -> bool {

@@ -18,7 +18,7 @@ use kinora_core::media::MediaKind;
 use kinora_decode::RgbaImage;
 use slint::{Model as _, ModelRc, VecModel};
 
-use crate::jobs::{Tagged, Tracker};
+use crate::jobs::{MemoryBudget, Tagged, Tracker};
 use crate::ui::FilmItem;
 use crate::viewer::with_viewer;
 
@@ -37,6 +37,8 @@ pub struct Film {
     pool: WorkerPool<Tagged<PathBuf>, Option<RgbaImage>>,
     cache: ByteLru<PathBuf, slint::Image>,
     pending: Tracker<PathBuf>,
+    /// Shared with the viewer's decodes (DEC-26).
+    memory: MemoryBudget,
     range: (usize, usize),
     current: usize,
     /// Thumbnail edge in physical pixels (72 logical × scale).
@@ -62,7 +64,7 @@ impl Film {
     ///
     /// # Errors
     /// If the worker thread can't be started.
-    pub fn new(lite: bool, cache_bytes: u64) -> anyhow::Result<Self> {
+    pub fn new(lite: bool, cache_bytes: u64, memory: MemoryBudget) -> anyhow::Result<Self> {
         let pool = WorkerPool::new(
             1,
             "thumbnails",
@@ -79,6 +81,7 @@ impl Film {
             pool,
             cache: ByteLru::new(cache_bytes),
             pending: Tracker::default(),
+            memory,
             range: (0, 0),
             current: 0,
             thumb_px: 144,
@@ -208,9 +211,10 @@ impl Film {
             };
             let path = path.clone();
             let px = self.thumb_px;
+            let memory = self.memory.clone();
             self.pool.submit(tagged, priority, move || {
                 started.mark();
-                make_thumbnail(&path, px)
+                make_thumbnail(&path, px, &memory)
             });
         }
     }
@@ -269,8 +273,12 @@ fn cover_box(width: u32, height: u32, px: u32) -> Size {
 }
 
 /// Runs on the thumbnail worker.
-fn make_thumbnail(path: &Path, px: u32) -> Option<RgbaImage> {
-    let source = embedded(path, px).or_else(|| decoded(path, px))?;
+fn make_thumbnail(path: &Path, px: u32, memory: &MemoryBudget) -> Option<RgbaImage> {
+    let source = embedded(path, px).or_else(|| {
+        // Low priority: wait for the whole thumbnail cap rather than fail on a busy budget.
+        let reserved = memory.reserve(MAX_DECODE_BYTES, MAX_DECODE_BYTES);
+        decoded(path, px, reserved.bytes())
+    })?;
     let target = cover_box(source.width, source.height, px);
     let plan = geometry::plan(
         Size::new(source.width, source.height),
@@ -305,14 +313,14 @@ fn embedded(path: &Path, px: u32) -> Option<RgbaImage> {
 }
 
 /// A small decode (scaled JPEG decoding keeps this cheap for photos).
-fn decoded(path: &Path, px: u32) -> Option<RgbaImage> {
+fn decoded(path: &Path, px: u32, max_bytes: u64) -> Option<RgbaImage> {
     let bytes = std::fs::read(path).ok()?;
     let extension = path.extension().and_then(|e| e.to_str());
     let decoded = kinora_decode::decode(
         &kinora_decode::Request::new(&bytes)
             .extension(extension)
             .target(Some((px * 2, px * 2)))
-            .max_bytes(MAX_DECODE_BYTES),
+            .max_bytes(max_bytes),
     )
     .ok()?;
     Some(decoded.image)

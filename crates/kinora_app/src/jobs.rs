@@ -131,6 +131,94 @@ impl<K: Hash + Eq + Clone> Tracker<K> {
     }
 }
 
+/// One memory budget shared by every decode that runs at the same time (QA DEC-26).
+///
+/// Each decode passes a cap to the decoder (`Request::max_bytes`); decoders refuse images
+/// whose pixels don't fit it. The cap used to be RAM/3 *per decode*, but the screen decode,
+/// the neighbour preloads, the full-resolution decode and the filmstrip run at once, so
+/// several images that each fit (a 16383² WebP bomb, or just big panoramas) could together
+/// need more memory than the PC has and the app aborted on a failed allocation (Windows has
+/// no overcommit). Now every decode first reserves its cap here and passes the granted
+/// amount: the caps of all running decodes never add up to more than `total`.
+///
+/// C#: like a `SemaphoreSlim` counting bytes instead of slots.
+#[derive(Debug, Clone)]
+pub struct MemoryBudget {
+    shared: Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
+    total: u64,
+}
+
+/// Bytes reserved from a [`MemoryBudget`]; given back on drop (also on a panic).
+#[derive(Debug)]
+pub struct Reservation {
+    budget: MemoryBudget,
+    bytes: u64,
+}
+
+impl Reservation {
+    /// The cap to pass to the decoder.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.budget.shared;
+        let mut free = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *free = free.saturating_add(self.bytes).min(self.budget.total);
+        drop(free);
+        wake.notify_all();
+    }
+}
+
+impl MemoryBudget {
+    /// A budget of `total` bytes.
+    #[must_use]
+    pub fn new(total: u64) -> Self {
+        Self {
+            shared: Arc::new((std::sync::Mutex::new(total), std::sync::Condvar::new())),
+            total,
+        }
+    }
+
+    /// Reserves up to `want` bytes, waiting while less than `floor` is free (worker
+    /// threads only, never the UI thread). Grants what is free, at most `want`; a request
+    /// bigger than the whole budget gets the whole budget once everything is free.
+    pub fn reserve(&self, want: u64, floor: u64) -> Reservation {
+        let floor = floor.min(want).min(self.total);
+        let (lock, wake) = &*self.shared;
+        let mut free = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *free < floor {
+            free = wake
+                .wait(free)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        let bytes = want.min(*free);
+        *free -= bytes;
+        Reservation {
+            budget: self.clone(),
+            bytes,
+        }
+    }
+
+    /// Bytes not reserved right now.
+    #[cfg(test)]
+    #[must_use]
+    pub fn free(&self) -> u64 {
+        *self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -139,6 +227,71 @@ mod tests {
     use kinora_cache::{Completed, WorkerPool};
 
     use super::*;
+
+    #[test]
+    fn budget_grants_what_is_free_and_waits_below_the_floor() {
+        let budget = MemoryBudget::new(1000);
+        let a = budget.reserve(700, 100);
+        assert_eq!(a.bytes(), 700);
+        let b = budget.reserve(700, 100);
+        assert_eq!(b.bytes(), 300, "only what is free");
+        assert_eq!(budget.free(), 0);
+        // A third decode waits until one finishes.
+        let waiter = {
+            let budget = budget.clone();
+            std::thread::spawn(move || budget.reserve(500, 100).bytes())
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!waiter.is_finished());
+        drop(a);
+        assert_eq!(waiter.join().unwrap(), 500);
+        drop(b);
+        assert_eq!(budget.free(), 1000);
+        assert_eq!(
+            budget.reserve(5000, 5000).bytes(),
+            1000,
+            "capped at the total"
+        );
+    }
+
+    #[test]
+    fn concurrent_reservations_never_exceed_the_total() {
+        let budget = MemoryBudget::new(10_000);
+        let peak = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let in_use = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let threads: Vec<_> = (0..12u64)
+            .map(|t| {
+                let (budget, peak, in_use) =
+                    (budget.clone(), Arc::clone(&peak), Arc::clone(&in_use));
+                std::thread::spawn(move || {
+                    for i in 0..200u64 {
+                        let r = budget.reserve(1000 + (t * 37 + i * 101) % 6000, 500);
+                        let now = in_use.fetch_add(r.bytes(), Ordering::SeqCst) + r.bytes();
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::yield_now();
+                        in_use.fetch_sub(r.bytes(), Ordering::SeqCst);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert!(peak.load(Ordering::SeqCst) <= 10_000);
+        assert_eq!(budget.free(), 10_000);
+    }
+
+    #[test]
+    fn reservation_is_returned_when_the_job_panics() {
+        let budget = MemoryBudget::new(100);
+        let b = budget.clone();
+        let _ = std::thread::spawn(move || {
+            let _r = b.reserve(100, 100);
+            panic!("decoder bug");
+        })
+        .join();
+        assert_eq!(budget.free(), 100);
+    }
 
     #[test]
     fn running_job_survives_a_new_generation_queued_one_does_not() {
